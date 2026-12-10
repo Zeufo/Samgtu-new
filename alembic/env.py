@@ -9,15 +9,14 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from alembic import context
-from src.database import Base
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-sys.path.append(str(Path(__file__).resolve().parents[1]))
+from alembic import context
+from database import Base
 
 try:
     CURRENT_FILE_PATH = Path(__file__).resolve()
-    SRC_DIR = next(p for p in CURRENT_FILE_PATH.parents if p.name == "src")
-    DOTENV_PATH = SRC_DIR.parent / ".env"
+    DOTENV_PATH = CURRENT_FILE_PATH.parents[1] / ".env"
     load_dotenv(dotenv_path=DOTENV_PATH)
 
     DBNAME = os.getenv("DB_NAME")
