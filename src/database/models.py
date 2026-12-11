@@ -33,8 +33,8 @@ class User(Base):
 class Schedule(Base):
     __tablename__ = "schedule"
 
-    group_id: Mapped[int] = mapped_column(primary_key=True)
     week_num: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(primary_key=True)
 
     schedule_json: Mapped[list[typing.Any]] = mapped_column(JSON, nullable=False)
     hash: Mapped[str] = mapped_column(nullable=False)
