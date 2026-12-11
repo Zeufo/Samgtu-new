@@ -22,20 +22,20 @@ class Base(DeclarativeBase):
 class User(Base):
     __tablename__ = "users"
 
-    db_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+
     course: Mapped[int] = mapped_column(nullable=False)
     faculty: Mapped[str] = mapped_column(nullable=False)
     group_id: Mapped[int] = mapped_column(ForeignKey("all_groups.group_id"), nullable=False)
-    last_time_active: Mapped[str] = mapped_column()
+    registration_time: Mapped[str] = mapped_column()
 
 
 class Schedule(Base):
     __tablename__ = "schedule"
 
-    db_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    group_id: Mapped[int] = mapped_column(nullable=False)
-    week_num: Mapped[int] = mapped_column(nullable=False)
+    group_id: Mapped[int] = mapped_column(primary_key=True)
+    week_num: Mapped[int] = mapped_column(primary_key=True)
+
     schedule_json: Mapped[list[typing.Any]] = mapped_column(JSON, nullable=False)
     hash: Mapped[str] = mapped_column(nullable=False)
     last_updated: Mapped[int] = mapped_column(nullable=False)
@@ -45,9 +45,8 @@ class Schedule(Base):
 class Group(Base):
     __tablename__ = "all_groups"
 
-    db_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    group_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    group_id: Mapped[int] = mapped_column(primary_key=True)
+
     group_name: Mapped[str] = mapped_column(nullable=False)
     faculty_id: Mapped[int] = mapped_column(nullable=False)
     course: Mapped[int] = mapped_column(nullable=False)
-    in_use: Mapped[bool] = mapped_column(nullable=False)
