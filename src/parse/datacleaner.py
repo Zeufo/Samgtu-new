@@ -5,8 +5,6 @@ from zoneinfo import ZoneInfo
 import bs4
 from loguru import logger
 
-from config import spy
-
 TZ_SAMARA = ZoneInfo("Europe/Samara")
 
 
