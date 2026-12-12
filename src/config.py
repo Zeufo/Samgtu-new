@@ -20,6 +20,22 @@ class WeekState:
 
 TZ_SAMARA = ZoneInfo("Europe/Samara")
 
+FACULTIES = [
+    "ИАИТ",
+    "ВБШ",
+    "ИИЭГО",
+    "ИНГТ",
+    "ИТФ",
+    "СПО",
+    "СТФ",
+    "ТЭФ",
+    "ФАД",
+    "ФММТ",
+    "ФПГС",
+    "ХТФ",
+    "ЭТФ",
+]
+
 
 USEFUL_LINKS: dict[str, str] = {
     # 📚 Учёба и официальные сервисы
