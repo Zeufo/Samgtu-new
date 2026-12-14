@@ -50,3 +50,34 @@ class Group(Base):
     group_name: Mapped[str] = mapped_column(nullable=False)
     faculty_id: Mapped[int] = mapped_column(nullable=False)
     course: Mapped[int] = mapped_column(nullable=False)
+
+
+class Material(Base):
+    __tablename__ = "materials"
+
+    material_id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("all_groups.group_id"), nullable=False)
+
+    created_at: Mapped[int] = mapped_column(nullable=False)
+    subject: Mapped[str | None] = mapped_column()
+    title: Mapped[str] = mapped_column()
+    type: Mapped[int] = mapped_column()  # need ENUM  0 - lab, 1 - lecture
+    year: Mapped[int] = mapped_column(nullable=False)
+
+    # где лежит файл: chat_id канала-хранилища и id сообщения в нём
+    channel_id: Mapped[int | None] = mapped_column(BigInteger)
+    channel_message_id: Mapped[int | None] = mapped_column()
+
+    file_id: Mapped[str] = mapped_column(nullable=False)
+    file_unique_id: Mapped[str] = mapped_column(nullable=False)
+    faculty: Mapped[str] = mapped_column(nullable=False)
+    course: Mapped[int] = mapped_column(nullable=False)
+    loaded_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class Subject(Base):
+    __tablename__ = "subjects"
+
+    group_id: Mapped[int] = mapped_column(ForeignKey("all_groups.group_id"), primary_key=True)
+    subject: Mapped[str] = mapped_column(primary_key=True)
+    created_at: Mapped[int] = mapped_column(nullable=False)

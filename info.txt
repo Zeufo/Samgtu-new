@@ -1,0 +1,90 @@
+1	"all_groups"	1	"db_id (integer, NOT NULL)"
+1	"all_groups"	2	"group_id (bigint, NOT NULL)"
+1	"all_groups"	3	"group_name (character varying, NOT NULL)"
+1	"all_groups"	4	"faculty_id (integer, NOT NULL)"
+1	"all_groups"	5	"course (integer, NOT NULL)"
+1	"all_groups"	6	"in_use (boolean, NOT NULL)"
+1	"users"	1	"db_id (integer, NOT NULL)"
+1	"users"	2	"user_id (bigint, NOT NULL)"
+1	"users"	3	"course (integer, NOT NULL)"
+1	"users"	4	"faculty (character varying, NOT NULL)"
+1	"users"	5	"group_id (bigint, NOT NULL)"
+1	"users"	6	"last_time_active (character varying, NOT NULL)"
+2	"sample: all_groups"	1	"{""group_id"":34333,""group_name"":""СПО920"",""faculty_id"":105807,""course"":2}"
+2	"sample: all_groups"	2	"{""group_id"":32378,""group_name"":""ВБШ104"",""faculty_id"":113574,""course"":2}"
+2	"sample: all_groups"	3	"{""group_id"":36580,""group_name"":""ИНГТ211/ИС3"",""faculty_id"":100105,""course"":2}"
+2	"sample: all_groups"	4	"{""group_id"":36717,""group_name"":""ИНГТ214"",""faculty_id"":100105,""course"":1}"
+2	"sample: all_groups"	5	"{""group_id"":31484,""group_name"":""ИНГТ231"",""faculty_id"":100105,""course"":3}"
+2	"sample: all_groups"	6	"{""group_id"":34348,""group_name"":""СПО921"",""faculty_id"":105807,""course"":2}"
+2	"sample: all_groups"	7	"{""group_id"":31381,""group_name"":""ИТФ304/ИВ"",""faculty_id"":100108,""course"":4}"
+2	"sample: all_groups"	8	"{""group_id"":34352,""group_name"":""СПО914"",""faculty_id"":105807,""course"":2}"
+2	"sample: all_groups"	9	"{""group_id"":34443,""group_name"":""ИНГТ211/ИС1"",""faculty_id"":100105,""course"":3}"
+2	"sample: all_groups"	10	"{""group_id"":31521,""group_name"":""ФАД214"",""faculty_id"":112953,""course"":3}"
+2	"sample: all_groups"	11	"{""group_id"":29599,""group_name"":""ИИЭГО104"",""faculty_id"":112040,""course"":5}"
+2	"sample: all_groups"	12	"{""group_id"":36759,""group_name"":""СТФТ228"",""faculty_id"":104765,""course"":1}"
+2	"sample: all_groups"	13	"{""group_id"":36670,""group_name"":""ИАИТ108"",""faculty_id"":104717,""course"":1}"
+2	"sample: all_groups"	14	"{""group_id"":30640,""group_name"":""ФАД101"",""faculty_id"":112953,""course"":4}"
+2	"sample: all_groups"	15	"{""group_id"":31529,""group_name"":""ИАИТ309"",""faculty_id"":104717,""course"":3}"
+3	"sample: users"	1	"{""user_id"":1376333092,""course"":2,""faculty"":""ИАИТ"",""group_id"":31621}"
+3	"sample: users"	2	"{""user_id"":1684173629,""course"":3,""faculty"":""СПО"",""group_id"":31848}"
+3	"sample: users"	3	"{""user_id"":869219969,""course"":1,""faculty"":""ИАИТ"",""group_id"":32391}"
+3	"sample: users"	4	"{""user_id"":2136926126,""course"":1,""faculty"":""ИАИТ"",""group_id"":32391}"
+3	"sample: users"	5	"{""user_id"":7700338903,""course"":2,""faculty"":""ИАИТ"",""group_id"":32393}"
+
+
+
+от последнего прод. коммита
+
+import typing
+
+from sqlalchemy import JSON, BigInteger, ForeignKey
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from config import DATABASE_URL
+
+engine = create_async_engine(DATABASE_URL, echo=True)
+AsyncSessionLocal = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+
+async def close_db() -> None:
+    await engine.dispose()
+
+
+# DeclarativeBase in Alchemy 2.0+ is abc class, so we cant use it directly
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    db_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    course: Mapped[int] = mapped_column(nullable=False)
+    faculty: Mapped[str] = mapped_column(nullable=False)
+    group_id: Mapped[int] = mapped_column(ForeignKey("all_groups.group_id"), nullable=False)
+    last_time_active: Mapped[str] = mapped_column()
+
+
+class Schedule(Base):
+    __tablename__ = "schedule"
+
+    db_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(nullable=False)
+    week_num: Mapped[int] = mapped_column(nullable=False)
+    schedule_json: Mapped[list[typing.Any]] = mapped_column(JSON, nullable=False)
+    hash: Mapped[str] = mapped_column(nullable=False)
+    last_updated: Mapped[int] = mapped_column(nullable=False)
+    last_updated_formated: Mapped[str] = mapped_column(nullable=False)
+
+
+class Group(Base):
+    __tablename__ = "all_groups"
+
+    db_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    group_name: Mapped[str] = mapped_column(nullable=False)
+    faculty_id: Mapped[int] = mapped_column(nullable=False)
+    course: Mapped[int] = mapped_column(nullable=False)
+    in_use: Mapped[bool] = mapped_column(nullable=False)

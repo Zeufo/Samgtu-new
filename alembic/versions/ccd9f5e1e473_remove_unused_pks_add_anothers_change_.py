@@ -46,6 +46,15 @@ def upgrade() -> None:
         "users", "group_id", existing_type=sa.BIGINT(), type_=sa.Integer(), existing_nullable=False
     )
 
+    # 3.1. user_id — Telegram id, гарантируем BIGINT (в Integer такие id не влезают)
+    op.alter_column(
+        "users",
+        "user_id",
+        existing_type=sa.Integer(),
+        type_=sa.BigInteger(),
+        existing_nullable=False,
+    )
+
     # 4. Удаляем старые колонки db_id (вместе с ними в Postgres удалятся старые *_pkey) и in_use
     op.drop_column("all_groups", "db_id")
     op.drop_column("all_groups", "in_use")
@@ -73,6 +82,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # user_id намеренно остаётся BIGINT: Telegram id может переполнить Integer.
     # 1. Удаляем внешний ключ по его имени
     op.drop_constraint("fk_users_group_id_all_groups", "users", type_="foreignkey")
 
