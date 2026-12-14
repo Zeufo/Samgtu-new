@@ -1,7 +1,9 @@
+from contextlib import suppress
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
-from aiogram.types import TelegramObject, Update
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.types import CallbackQuery, TelegramObject, Update
 from cachetools import TTLCache
 
 
@@ -44,3 +46,30 @@ class AntiSpamMiddleware(BaseMiddleware):
 
         self.cache[user_id] = True
         return await handler(event, data)
+
+
+class InaccessibleMessageMiddleware(BaseMiddleware):
+    """Глушит ошибки редактирования карточки, которую удалили или нельзя менять."""
+
+    _IGNORED = (
+        "message is not modified",
+        "message to edit not found",
+        "message can't be edited",
+        "message is too old",
+    )
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, Dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: Dict[str, Any],
+    ) -> Any:
+        try:
+            return await handler(event, data)
+        except TelegramBadRequest as e:
+            if not any(reason in e.message for reason in self._IGNORED):
+                raise
+            if isinstance(event, CallbackQuery):
+                with suppress(TelegramAPIError):
+                    await event.answer("Сообщение устарело или удалено", show_alert=True)
+            return None

@@ -86,14 +86,11 @@ class PostgreFillTablesCreation(DBFillTable):
     @staticmethod
     async def fill(to_insert: list) -> None:
         try:
-            for one_group in to_insert:
-                one_group.append(False)
-
             async with engine.begin() as conn:
                 await conn.execute(
                     text("""
-                        INSERT INTO all_groups(group_id, group_name, faculty_id, course, in_use)
-                        VALUES (:group_id, :group_name, :faculty_id, :course, :in_use)
+                        INSERT INTO all_groups(group_id, group_name, faculty_id, course)
+                        VALUES (:group_id, :group_name, :faculty_id, :course)
                     """),
                     [
                         {
@@ -101,7 +98,6 @@ class PostgreFillTablesCreation(DBFillTable):
                             "group_name": row[1],
                             "faculty_id": row[2],
                             "course": row[3],
-                            "in_use": row[4],
                         }
                         for row in to_insert
                     ],

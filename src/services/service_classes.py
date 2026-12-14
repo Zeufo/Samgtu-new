@@ -24,7 +24,7 @@ class UserService:
         course: int,
         faculty: str,
         group_id: int,
-        last_time_active: str,
+        registration_time: str,
     ) -> User:
 
         new_user = User(
@@ -32,7 +32,7 @@ class UserService:
             course=course,
             faculty=faculty,
             group_id=group_id,
-            last_time_active=last_time_active,
+            registration_time=registration_time,
         )
 
         stmt = insert(User).values(
@@ -40,7 +40,7 @@ class UserService:
             course=course,
             faculty=faculty,
             group_id=group_id,
-            last_time_active=last_time_active,
+            registration_time=registration_time,
         )
 
         # if user exists set this values at...
@@ -50,7 +50,7 @@ class UserService:
                 "course": stmt.excluded.course,
                 "faculty": stmt.excluded.faculty,
                 "group_id": stmt.excluded.group_id,
-                "last_time_active": stmt.excluded.last_time_active,
+                "registration_time": stmt.excluded.registration_time,
             },
         )
 

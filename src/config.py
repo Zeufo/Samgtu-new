@@ -101,6 +101,10 @@ try:
     GITHUB_LINK = os.getenv("GITHUB_LINK", "неуказано")
     ADMIN_ID = int(os.getenv("ADMIN_ID"))  # type: ignore
 
+    # chat_id канала/чата, куда бот складывает присланные студентами файлы
+    _storage_chat_id = os.getenv("STORAGE_CHAT_ID")
+    STORAGE_CHAT_ID = int(_storage_chat_id) if _storage_chat_id else None
+
     DATABASE_URL = f"postgresql+asyncpg://{USER}:{PASSWORD}@{HOST}/{DBNAME}"
 
 except Exception as e:
