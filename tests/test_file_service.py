@@ -1,6 +1,6 @@
 import pytest
 
-from src.services.file_service import FileService
+from services import FileService
 
 
 @pytest.mark.parametrize(

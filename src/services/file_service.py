@@ -1,21 +1,18 @@
 import typing
+from contextlib import suppress
 from datetime import datetime
 
 from aiogram import Bot
 from loguru import logger
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import STORAGE_CHAT_ID, TZ_SAMARA
 from database import Material
+from exceptions import GroupNotFoundError, StorageNotConfigured
 
 from .service_classes import GroupService
 
-
-class StorageNotConfigured(RuntimeError):
-    """Не задан STORAGE_CHAT_ID — файлам некуда сохраняться."""
-
-#TODO:
-# enum here
 DOC_TYPES = {"Лаба": 0, "Лекция": 1}
 
 
@@ -28,24 +25,8 @@ class FileService:
     @staticmethod
     def normalize_group(faculty: str, group: str) -> str:
         """Приводит ввод к формату all_groups.group_name: '108' -> 'ИАИТ108'."""
-        cleaned = group.upper().replace(" ", "").replace("-", "").replace("–", "")
-        return cleaned if cleaned.startswith(faculty) else faculty + cleaned
-
-    async def _resolve_group_ids(self, faculty: str, groups: str, course: int) -> list[int]:
-        group_ids: list[int] = []
-        for raw in groups.split(","):
-            raw = raw.strip()
-            if not raw:
-                continue
-
-            name = self.normalize_group(faculty, raw)
-            group_id = await self.groups.get_id(name, course)
-            if group_id is None:
-                logger.warning("materials: группа {!r} не найдена (курс {})", name, course)
-                continue
-            group_ids.append(group_id)
-
-        return group_ids
+        formatted_group = group.upper().replace(" ", "").replace("-", "").replace("–", "")
+        return formatted_group if formatted_group.startswith(faculty) else faculty + formatted_group
 
     async def save_material(
         self,
@@ -60,32 +41,29 @@ class FileService:
         year: int,
         file_id: str,
         file_unique_id: str,
-    ) -> int:
+    ) -> None:
         """Пересылает файл в чат-хранилище и пишет по строке на каждую группу.
 
         Возвращает число сохранённых материалов (0 — ни одна группа не найдена).
         """
         if STORAGE_CHAT_ID is None:
+            logger.warning("storage chat not found")
             raise StorageNotConfigured
-
-        group_ids = await self._resolve_group_ids(faculty, groups, course)
-        if not group_ids:
-            return 0
 
         sent = await bot.send_document(
             chat_id=STORAGE_CHAT_ID,
             document=file_id,
             caption=(
-                f"{faculty} {groups} | {title[:300]} | {doc_type}, {year}\n"
-                f"loaded_by={user_id}"
+                f"{faculty} {groups} | {title[:300]} | {doc_type}, {year}\nloaded_by={user_id}"
             ),
         )
 
         created_at = int(datetime.now(TZ_SAMARA).timestamp())
-        for group_id in group_ids:
+
+        try:
             self.session.add(
                 Material(
-                    group_id=group_id,
+                    group_id=groups,
                     created_at=created_at,
                     title=title,
                     type=DOC_TYPES.get(doc_type, 0),
@@ -100,5 +78,8 @@ class FileService:
                 )
             )
 
-        await self.session.commit()
-        return len(group_ids)
+            await self.session.commit()
+
+        except IntegrityError as e:
+            await self.session.rollback()
+            raise GroupNotFoundError

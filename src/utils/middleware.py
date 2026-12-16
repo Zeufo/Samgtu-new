@@ -3,7 +3,7 @@ from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
-from aiogram.types import CallbackQuery, TelegramObject, Update
+from aiogram.types import CallbackQuery, Message, TelegramObject, Update
 from cachetools import TTLCache
 
 
@@ -49,10 +49,10 @@ class AntiSpamMiddleware(BaseMiddleware):
 
 
 class InaccessibleMessageMiddleware(BaseMiddleware):
-    """Глушит ошибки редактирования карточки, которую удалили или нельзя менять."""
+    """Не даёт упасть хендлерам callback'ов на удалённой/недоступной карточке."""
 
-    _IGNORED = (
-        "message is not modified",
+    _NOT_MODIFIED = "message is not modified"
+    _GONE = (
         "message to edit not found",
         "message can't be edited",
         "message is too old",
@@ -64,12 +64,25 @@ class InaccessibleMessageMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: Dict[str, Any],
     ) -> Any:
+        if isinstance(event, CallbackQuery) and not isinstance(event.message, Message):
+            await self._drop(event, data.get("state"))
+            return None
+
         try:
             return await handler(event, data)
         except TelegramBadRequest as e:
-            if not any(reason in e.message for reason in self._IGNORED):
+            if self._NOT_MODIFIED in e.message:
+                return None
+            if not any(reason in e.message for reason in self._GONE):
                 raise
-            if isinstance(event, CallbackQuery):
-                with suppress(TelegramAPIError):
-                    await event.answer("Сообщение устарело или удалено", show_alert=True)
+            await self._drop(event, data.get("state"))
             return None
+
+    @staticmethod
+    async def _drop(event: TelegramObject, state: Any) -> None:
+        if state is not None:
+            with suppress(Exception):
+                await state.clear()
+        if isinstance(event, CallbackQuery):
+            with suppress(TelegramAPIError):
+                await event.answer("Сообщение устарело или удалено", show_alert=True)

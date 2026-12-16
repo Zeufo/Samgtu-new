@@ -100,6 +100,7 @@ try:
     SCHD_LINK = "https://samgtu.ru/students/getschedule?GroupID={groupid}&WeekNumber={weeknumber}"
     GITHUB_LINK = os.getenv("GITHUB_LINK", "неуказано")
     ADMIN_ID = int(os.getenv("ADMIN_ID"))  # type: ignore
+    CONVERT_BOT_USERNAME = os.getenv("CONVERT_BOT_USERNAME", "не указан")
 
     # chat_id канала/чата, куда бот складывает присланные студентами файлы
     _storage_chat_id = os.getenv("STORAGE_CHAT_ID")
