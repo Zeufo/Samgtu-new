@@ -6,8 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from config import TZ_SAMARA
-from services import date_setter
-from services.service_classes import ScheduleSnapshot
+from services import ScheduleSnapshot, date_setter
 from utils.monitoring import (
     ChangesProcess,
     changes_monitoring,

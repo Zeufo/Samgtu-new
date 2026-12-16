@@ -12,8 +12,7 @@ from loguru import logger
 
 from config import PROXY_LINK, SITE_LINK, TZ_SAMARA, WeekState
 from parse import HTTPScheduleParser
-from services import NotifyUsers, ScheduleService, UserService, date_setter
-from services.service_classes import ScheduleSnapshot
+from services import NotifyUsers, ScheduleService, ScheduleSnapshot, UserService, date_setter
 
 MONITORING_INTERVAL_SECONDS = 1200
 GROUP_PARSE_DELAY_SECONDS = 0.3

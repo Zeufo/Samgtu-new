@@ -6,6 +6,7 @@ import aiohttp
 from loguru import logger
 
 from config import ALL_GROUPS_LINK, SCHD_LINK, SITE_LINK, spy
+from exceptions import ScheduleFetchError
 from parse.datacleaner import clean_schedule, faculties_formatter, parse_groups_formatter
 
 
@@ -65,12 +66,6 @@ class HTTPGroupParser(Parser):
 
         return total  # type: ignore
         # IT cant be None because we call the func above. so no matter what we always have [] even if there were zero groups
-
-
-class ScheduleFetchError(Exception):
-    """Не удалось получить ответ от сервера. Попробуй позже"""
-
-    pass
 
 
 @typing.final

@@ -1,4 +1,5 @@
 from contextlib import suppress
+from typing import cast
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
@@ -11,8 +12,9 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import FACULTIES
-from services.file_service import FileService, StorageNotConfigured
+from config import ADMIN_ID, CONVERT_BOT_USERNAME, FACULTIES
+from exceptions import GroupNotFoundError, StorageNotConfigured
+from services import FileService
 from utils import InaccessibleMessageMiddleware
 
 router = Router(name=__name__)
@@ -122,34 +124,29 @@ async def cmd_upload(message: Message, state: FSMContext) -> None:
 async def on_edit_field(
     callback: CallbackQuery, callback_data: EditFieldCB, state: FSMContext
 ) -> None:
-    if not isinstance(callback.message, Message):
-        await callback.answer("Сообщение устарело или удалено", show_alert=True)
-        return
-
     form = await _form_or_alert(callback, state)
     if form is None:
         return
+
+    message = cast(Message, callback.message)
 
     match callback_data.field:
         case "doc_type":
             form["doc_type"] = "Лекция" if form["doc_type"] == "Лаба" else "Лаба"
             await state.update_data(form=form)
-            await _render_card(callback.message, form)
+            await _render_card(message, form)
         case "course":
             options = [(str(c), f"{c} курс") for c in range(1, 7)]
-            await _render_options(callback.message, "course", options, "Выберите курс:", (3, 3, 1))
+            await _render_options(message, "course", options, "Выберите курс:", (3, 3, 1))
         case "faculty":
             options = [(faculty, faculty) for faculty in FACULTIES]
-            await _render_options(
-                callback.message, "faculty", options, "Выберите факультет:", (2, 2, 1)
-            )
+            await _render_options(message, "faculty", options, "Выберите факультет:", (2, 2, 1))
         case ("group" | "title" | "year" | "file_id") as field:
-            await state.set_state(UploadFileStates.waiting_input)
-            await state.update_data(editing_field=field)
-
             kb = InlineKeyboardBuilder()
             kb.button(text="❌ Отмена", callback_data="back_to_card")
-            await callback.message.edit_text(PROMPTS[field], reply_markup=kb.as_markup())
+            await message.edit_text(PROMPTS[field], reply_markup=kb.as_markup())
+            await state.set_state(UploadFileStates.waiting_input)
+            await state.update_data(editing_field=field)
         case _:
             await callback.answer("Неизвестное поле", show_alert=True)
             return
@@ -161,32 +158,26 @@ async def on_edit_field(
 async def on_set_option(
     callback: CallbackQuery, callback_data: SetOptionCB, state: FSMContext
 ) -> None:
-    if not isinstance(callback.message, Message):
-        await callback.answer("Сообщение устарело или удалено", show_alert=True)
-        return
-
     form = await _form_or_alert(callback, state)
     if form is None:
         return
 
+    message = cast(Message, callback.message)
     form[callback_data.field] = callback_data.value
     await state.update_data(form=form)
-    await _render_card(callback.message, form)
+    await _render_card(message, form)
     await callback.answer()
 
 
 @router.callback_query(F.data == "back_to_card")
 async def on_back(callback: CallbackQuery, state: FSMContext) -> None:
-    if not isinstance(callback.message, Message):
-        await callback.answer("Сообщение устарело или удалено", show_alert=True)
-        return
-
     form = await _form_or_alert(callback, state)
     if form is None:
         return
 
+    message = cast(Message, callback.message)
     await state.set_state(None)
-    await _render_card(callback.message, form)
+    await _render_card(message, form)
     await callback.answer()
 
 
@@ -197,7 +188,10 @@ async def on_user_input(message: Message, state: FSMContext) -> None:
     form = data.get("form")
     card_msg_id = data.get("card_msg_id")
 
-    #if field is None or form is None or card_msg_id is None:
+    if message.bot is None:
+        return
+
+    # if field is None or form is None or card_msg_id is None:
     if None in (field, form, card_msg_id):
         await state.clear()
         await message.answer("Форма устарела, начните заново: /upload")
@@ -207,22 +201,24 @@ async def on_user_input(message: Message, state: FSMContext) -> None:
         case "file_id":
             document = message.document
             if document is None or document.mime_type != "application/pdf":
-                await message.reply(f"Пожалуйста, отправьте именно файл PDF (документом).\nДля конвертации изображений используйте наш бот {CONVERT_BOT_USERNAME}")
+                await message.reply(
+                    f"Пожалуйста, отправьте именно файл PDF (документом).\nДля конвертации изображений используйте наш бот {CONVERT_BOT_USERNAME}"
+                )
                 return
-            form["file_id"] = document.file_id
-            form["file_unique_id"] = document.file_unique_id
+            form["file_id"] = document.file_id  # type:ignore
+            form["file_unique_id"] = document.file_unique_id  # type:ignore
         case "year":
             value = (message.text or "").strip()
             if not value.isdigit():
                 await message.reply("Введите год числом, например: 2026")
                 return
-            form["year"] = value
+            form["year"] = value  # type:ignore
         case _:
             value = (message.text or "").strip()
             if not value:
                 await message.reply("Пожалуйста, отправьте текстовое сообщение.")
                 return
-            form[field] = value
+            form[field] = value  # type:ignore
 
     # Убираем сообщение пользователя, чтобы чат оставался чистым.
     with suppress(Exception):
@@ -231,7 +227,8 @@ async def on_user_input(message: Message, state: FSMContext) -> None:
     await state.set_state(None)
     await state.update_data(form=form)
 
-    text, markup = build_card(form)
+    text, markup = build_card(form)  # type:ignore
+
     try:
         await message.bot.edit_message_text(
             chat_id=message.chat.id,
@@ -248,22 +245,18 @@ async def on_user_input(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "submit_form")
 async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSession) -> None:
-    if not isinstance(callback.message, Message):
-        await callback.answer("Сообщение устарело или удалено", show_alert=True)
+    form = await _form_or_alert(callback, state)
+    if form is None or callback.bot is None:
         return
 
-    form = await _form_or_alert(callback, state)
+    message = cast(Message, callback.message)
 
     if not form.get("file_id"):
         await callback.answer("Сначала загрузите файл!", show_alert=True)
         return
 
-    if callback.bot is None or form is None:
-        return
-
     if None in (
-        callback.bot,
-        from_user.id,
+        callback.from_user.id,
         form["faculty"],
         form["group"],
         int(form["course"]),
@@ -271,8 +264,9 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
         form["doc_type"],
         int(form["year"]),
         form["file_id"],
-        form["file_unique_id"]):
-            return
+        form["file_unique_id"],
+    ):
+        return
 
     try:
         saved = await FileService(session).save_material(
@@ -288,26 +282,28 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
             file_unique_id=form["file_unique_id"],
         )
     except StorageNotConfigured:
-        await callback.answer("Хранилище не настроено: задайте STORAGE_CHAT_ID", show_alert=True)
+        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
+        await callback.bot.send_message(
+            chat_id=ADMIN_ID, text="Хранилище не настроено: задайте STORAGE_CHAT_ID"
+        )
         return
-    except TelegramAPIError:
+    except TelegramAPIError as e:
         logger.exception("materials: не удалось переслать файл в хранилище")
-        await callback.answer(
-            "Не удалось переслать файл в хранилище. Проверьте канал и права бота.",
-            show_alert=True,
+        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
+        await callback.bot.send_message(
+            chat_id=ADMIN_ID, text=f"Не удалось переслать файл в хранилище: {e}"
         )
         return
     except (KeyError, ValueError) as e:
         logger.warning("materials: некорректная форма — {}", e)
-        await callback.answer("Форма заполнена неверно, начните заново: /upload", show_alert=True)
+        await callback.answer("некорректная форма запонления", show_alert=True)
         return
 
-    if saved == 0:
-        await callback.answer(
-            "Группы не найдены. Проверьте факультет, курс и номер группы.", show_alert=True
-        )
+    except GroupNotFoundError:
+        logger.exception("Нарушение FK, нельзя добавить группу")
+        await callback.answer("Группа не найдена. проверьте данные", show_alert=True)
         return
 
-    await callback.message.edit_text(f"✅ Материал сохранён для групп: {saved}")
+    await message.edit_text(f"✅ Материал сохранён для групп: {saved}")
     await state.clear()
     await callback.answer()

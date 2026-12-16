@@ -1,4 +1,4 @@
-from services.service_classes import UserService
+from .service_classes import UserService
 
 
 async def count_active_users() -> int:

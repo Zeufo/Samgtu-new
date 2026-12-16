@@ -5,7 +5,7 @@ from aiogram.types import ChatMemberUpdated, Message
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from services.registration_service import (
+from services import (
     RegistartionUser,
     delete_user_cause_block,
     get_user_faculty_service,
