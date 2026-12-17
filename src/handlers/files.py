@@ -7,18 +7,25 @@ from aiogram.filters import Command
 from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import ADMIN_ID, CONVERT_BOT_USERNAME, FACULTIES
-from exceptions import GroupNotFoundError, StorageNotConfigured
-from services import FileService
-from utils import InaccessibleMessageMiddleware
+from database import MATERIAL_TYPE_BY_LABEL, MaterialStatus, MaterialType
+from exceptions import (
+    FileHashError,
+    GroupNotFoundError,
+    StorageNotConfigured,
+    SubjectNotFoundError,
+)
+from services import FileService, ModerationCB
+from utils import FileSizeMiddleware, InaccessibleMessageMiddleware
 
 router = Router(name=__name__)
 router.callback_query.middleware(InaccessibleMessageMiddleware())
+router.message.middleware(FileSizeMiddleware())
 
 
 class UploadFileStates(StatesGroup):
@@ -38,19 +45,33 @@ DEFAULT_DATA = {
     "faculty": "Не выбран",
     "group": "Не указана",
     "course": "1",
+    "subject": "Не выбран",
     "title": "Без названия",
-    "doc_type": "Лаба",
+    "doc_type": MaterialType.LAB.label,
     "year": "2026",
     "file_id": None,
     "file_unique_id": None,
 }
 
 PROMPTS = {
-    "group": "Введите номера групп (например: 105, 106):",
+    "group": "Введите номер группы (например: 105):",
     "title": "Введите название работы:",
     "year": "Введите год (например: 2026):",
-    "file_id": "Пришлите файл (документом):",
+    "file_id": "Пришлите файл (PDF или Word, документом):",
 }
+
+ALLOWED_MIME_TYPES = {
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+ALLOWED_EXTENSIONS = (".pdf", ".doc", ".docx")
+
+
+def _is_allowed_document(document: Document) -> bool:
+    if document.mime_type in ALLOWED_MIME_TYPES:
+        return True
+    return (document.file_name or "").lower().endswith(ALLOWED_EXTENSIONS)
 
 
 def _is_upload_button(text: str | None) -> bool:
@@ -62,8 +83,9 @@ def build_card(form: dict) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         "📄 <b>Загрузка материала</b>\n\n"
         f"🏛 <b>Факультет:</b> {form['faculty']}\n"
-        f"👥 <b>Группы:</b> {form['group']}\n"
+        f"👥 <b>Группа:</b> {form['group']}\n"
         f"🎓 <b>Курс:</b> {form['course']}\n"
+        f"📚 <b>Предмет:</b> {form['subject']}\n"
         f"📝 <b>Название:</b> {form['title']}\n"
         f"📌 <b>Тип:</b> {form['doc_type']}\n"
         f"📅 <b>Год:</b> {form['year']}\n"
@@ -72,14 +94,15 @@ def build_card(form: dict) -> tuple[str, InlineKeyboardMarkup]:
 
     kb = InlineKeyboardBuilder()
     kb.button(text="🏛 Факультет", callback_data=EditFieldCB(field="faculty"))
-    kb.button(text="👥 Группы", callback_data=EditFieldCB(field="group"))
+    kb.button(text="👥 Группа", callback_data=EditFieldCB(field="group"))
     kb.button(text="🎓 Курс", callback_data=EditFieldCB(field="course"))
+    kb.button(text="📚 Предмет", callback_data=EditFieldCB(field="subject"))
     kb.button(text="📝 Название", callback_data=EditFieldCB(field="title"))
     kb.button(text=f"📌 Тип: {form['doc_type']}", callback_data=EditFieldCB(field="doc_type"))
     kb.button(text="📅 Год", callback_data=EditFieldCB(field="year"))
     kb.button(text="📎 Загрузить файл", callback_data=EditFieldCB(field="file_id"))
     kb.button(text="✅ Сохранить и отправить", callback_data="submit_form")
-    kb.adjust(2, 2, 2, 1, 1)
+    kb.adjust(2, 2, 2, 2, 1)
     return text, kb.as_markup()
 
 
@@ -122,7 +145,10 @@ async def cmd_upload(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(EditFieldCB.filter())
 async def on_edit_field(
-    callback: CallbackQuery, callback_data: EditFieldCB, state: FSMContext
+    callback: CallbackQuery,
+    callback_data: EditFieldCB,
+    state: FSMContext,
+    session: AsyncSession,
 ) -> None:
     form = await _form_or_alert(callback, state)
     if form is None:
@@ -132,7 +158,9 @@ async def on_edit_field(
 
     match callback_data.field:
         case "doc_type":
-            form["doc_type"] = "Лекция" if form["doc_type"] == "Лаба" else "Лаба"
+            types = list(MaterialType)
+            current = MATERIAL_TYPE_BY_LABEL.get(form["doc_type"], types[0])
+            form["doc_type"] = types[(types.index(current) + 1) % len(types)].label
             await state.update_data(form=form)
             await _render_card(message, form)
         case "course":
@@ -141,6 +169,27 @@ async def on_edit_field(
         case "faculty":
             options = [(faculty, faculty) for faculty in FACULTIES]
             await _render_options(message, "faculty", options, "Выберите факультет:", (2, 2, 1))
+        case "subject":
+            try:
+                subjects = await FileService(session).get_subjects(
+                    form["faculty"], form["group"], int(form["course"])
+                )
+            except GroupNotFoundError:
+                await callback.answer(
+                    "Группа не найдена. Проверьте факультет, курс и номер группы.",
+                    show_alert=True,
+                )
+                return
+            except ValueError:
+                await callback.answer("Некорректные данные формы", show_alert=True)
+                return
+
+            if not subjects:
+                await callback.answer("Для этой группы нет предметов", show_alert=True)
+                return
+
+            options = [(subject, subject) for subject in subjects]
+            await _render_options(message, "subject", options, "Выберите предмет:", (2,))
         case ("group" | "title" | "year" | "file_id") as field:
             kb = InlineKeyboardBuilder()
             kb.button(text="❌ Отмена", callback_data="back_to_card")
@@ -200,9 +249,10 @@ async def on_user_input(message: Message, state: FSMContext) -> None:
     match field:
         case "file_id":
             document = message.document
-            if document is None or document.mime_type != "application/pdf":
+            if document is None or not _is_allowed_document(document):
                 await message.reply(
-                    f"Пожалуйста, отправьте именно файл PDF (документом).\nДля конвертации изображений используйте наш бот {CONVERT_BOT_USERNAME}"
+                    "Пожалуйста, отправьте файл PDF или Word (doc/docx).\n"
+                    f"Для конвертации изображений используйте наш бот {CONVERT_BOT_USERNAME}"
                 )
                 return
             form["file_id"] = document.file_id  # type:ignore
@@ -255,11 +305,16 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
         await callback.answer("Сначала загрузите файл!", show_alert=True)
         return
 
+    if form.get("subject", "Не выбран") == "Не выбран":
+        await callback.answer("Выберите предмет!", show_alert=True)
+        return
+
     if None in (
         callback.from_user.id,
         form["faculty"],
         form["group"],
         int(form["course"]),
+        form["subject"],
         form["title"],
         form["doc_type"],
         int(form["year"]),
@@ -269,12 +324,13 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
         return
 
     try:
-        saved = await FileService(session).save_material(
+        await FileService(session).save_material(
             bot=callback.bot,
             user_id=callback.from_user.id,
             faculty=form["faculty"],
-            groups=form["group"],
+            group=form["group"],
             course=int(form["course"]),
+            subject=form["subject"],
             title=form["title"],
             doc_type=form["doc_type"],
             year=int(form["year"]),
@@ -294,9 +350,16 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
             chat_id=ADMIN_ID, text=f"Не удалось переслать файл в хранилище: {e}"
         )
         return
+    except FileHashError as e:
+        logger.exception("materials: не удалось получить хэш файла")
+        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
+        await callback.bot.send_message(
+            chat_id=ADMIN_ID, text=f"Не удалось скачать файл для хэша: {e}"
+        )
+        return
     except (KeyError, ValueError) as e:
         logger.warning("materials: некорректная форма — {}", e)
-        await callback.answer("некорректная форма запонления", show_alert=True)
+        await callback.answer("некорректная форма заполнения", show_alert=True)
         return
 
     except GroupNotFoundError:
@@ -304,6 +367,43 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
         await callback.answer("Группа не найдена. проверьте данные", show_alert=True)
         return
 
-    await message.edit_text(f"✅ Материал сохранён для групп: {saved}")
+    except SubjectNotFoundError:
+        logger.exception("materials: предмет не найден для группы")
+        await callback.answer("Предмет не найден для выбранной группы", show_alert=True)
+        return
+
+    await message.edit_text("✅ Материал отправлен на модерацию")
     await state.clear()
     await callback.answer()
+
+
+@router.callback_query(ModerationCB.filter())
+async def on_moderate(
+    callback: CallbackQuery, callback_data: ModerationCB, session: AsyncSession
+) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Только для администратора", show_alert=True)
+        return
+
+    match callback_data.action:
+        case "accept":
+            status = MaterialStatus.ACCEPTED
+            mark = "✅ Принято"
+        case "decline":
+            status = MaterialStatus.DECLINED
+            mark = "❌ Отклонено"
+        case _:
+            await callback.answer("Неизвестное действие", show_alert=True)
+            return
+
+    if not await FileService(session).set_status(callback_data.material_id, status):
+        await callback.answer("Материал уже обработан или не найден", show_alert=True)
+        return
+
+    message = cast(Message, callback.message)
+    caption = f"{message.caption or ''}\n\n{mark}".strip()[:1024]
+    with suppress(TelegramBadRequest):
+        await message.edit_caption(
+            caption=caption, reply_markup=InlineKeyboardMarkup(inline_keyboard=[])
+        )
+    await callback.answer(mark)

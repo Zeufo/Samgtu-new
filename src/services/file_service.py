@@ -1,19 +1,31 @@
+import hashlib
 import typing
-from contextlib import suppress
-from datetime import datetime
 
+import aiohttp
 from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters.callback_data import CallbackData
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 from loguru import logger
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import STORAGE_CHAT_ID, TZ_SAMARA
-from database import Material
-from exceptions import GroupNotFoundError, StorageNotConfigured
+from config import STORAGE_CHAT_ID
+from database import MATERIAL_TYPE_BY_LABEL, Material, MaterialStatus, MaterialType, Subject
+from exceptions import (
+    FileHashError,
+    GroupNotFoundError,
+    StorageNotConfigured,
+    SubjectNotFoundError,
+)
 
 from .service_classes import GroupService
 
-DOC_TYPES = {"Лаба": 0, "Лекция": 1}
+
+class ModerationCB(CallbackData, prefix="mod"):
+    material_id: int
+    action: str
 
 
 @typing.final
@@ -28,58 +40,119 @@ class FileService:
         formatted_group = group.upper().replace(" ", "").replace("-", "").replace("–", "")
         return formatted_group if formatted_group.startswith(faculty) else faculty + formatted_group
 
+    @staticmethod
+    async def file_hash(bot: Bot, file_id: str) -> str:
+        try:
+            file = await bot.get_file(file_id)
+        except (TelegramAPIError, aiohttp.ClientError, OSError) as e:
+            raise FileHashError(str(e)) from e
+
+        if file.file_path is None:
+            raise FileHashError("Telegram не отдаёт файл для скачивания")
+
+        try:
+            buffer = await bot.download_file(file.file_path, timeout=60)
+        except (TelegramAPIError, aiohttp.ClientError, OSError) as e:
+            raise FileHashError(str(e)) from e
+
+        if buffer is None:
+            raise FileHashError("Не удалось скачать файл")
+
+        return hashlib.sha256(buffer.read()).hexdigest()
+
+    async def get_subjects(self, faculty: str, group: str, course: int) -> list[str]:
+        group_name = self.normalize_group(faculty, group)
+        group_id = await self.groups.get_id(group_name, course)
+        if group_id is None:
+            raise GroupNotFoundError
+
+        result = await self.session.scalars(
+            select(Subject.subject).where(Subject.group_id == group_id).order_by(Subject.subject)
+        )
+        return list(result.all())
+
     async def save_material(
         self,
         *,
         bot: Bot,
         user_id: int,
         faculty: str,
-        groups: str,
+        group: str,
         course: int,
+        subject: str,
         title: str,
         doc_type: str,
         year: int,
         file_id: str,
         file_unique_id: str,
-    ) -> None:
-        """Пересылает файл в чат-хранилище и пишет по строке на каждую группу.
-
-        Возвращает число сохранённых материалов (0 — ни одна группа не найдена).
-        """
+    ) -> Material:
+        """Создаёт материал в статусе PENDING и отправляет файл в чат-хранилище."""
         if STORAGE_CHAT_ID is None:
             logger.warning("storage chat not found")
             raise StorageNotConfigured
+
+        group_name = self.normalize_group(faculty, group)
+        group_id = await self.groups.get_id(group_name, course)
+        if group_id is None:
+            raise GroupNotFoundError
+
+        material = Material(
+            group_id=group_id,
+            subject=subject,
+            title=title,
+            type=MATERIAL_TYPE_BY_LABEL.get(doc_type, MaterialType.LAB),
+            year=year,
+            status=MaterialStatus.PENDING,
+            file_id=file_id,
+            file_unique_id=file_unique_id,
+            file_hash=await self.file_hash(bot, file_id),
+            faculty=faculty,
+            course=course,
+            loaded_by=user_id,
+        )
+
+        try:
+            self.session.add(material)
+            await self.session.flush()
+        except IntegrityError as e:
+            await self.session.rollback()
+            raise SubjectNotFoundError from e
+
+        kb = InlineKeyboardBuilder()
+        kb.button(
+            text="✅ Принять",
+            callback_data=ModerationCB(material_id=material.material_id, action="accept"),
+        )
+        kb.button(
+            text="❌ Отклонить",
+            callback_data=ModerationCB(material_id=material.material_id, action="decline"),
+        )
+        kb.adjust(2)
 
         sent = await bot.send_document(
             chat_id=STORAGE_CHAT_ID,
             document=file_id,
             caption=(
-                f"{faculty} {groups} | {title[:300]} | {doc_type}, {year}\nloaded_by={user_id}"
+                f"#{material.material_id} | {faculty} {group} | {title[:300]} | "
+                f"{doc_type}, {year}\nloaded_by={user_id}"
             ),
+            reply_markup=kb.as_markup(),
         )
+        material.channel_id = STORAGE_CHAT_ID
+        material.channel_message_id = sent.message_id
+        await self.session.commit()
+        return material
 
-        created_at = int(datetime.now(TZ_SAMARA).timestamp())
-
-        try:
-            self.session.add(
-                Material(
-                    group_id=groups,
-                    created_at=created_at,
-                    title=title,
-                    type=DOC_TYPES.get(doc_type, 0),
-                    year=year,
-                    channel_id=STORAGE_CHAT_ID,
-                    channel_message_id=sent.message_id,
-                    file_id=file_id,
-                    file_unique_id=file_unique_id,
-                    faculty=faculty,
-                    course=course,
-                    loaded_by=user_id,
-                )
+    async def set_status(self, material_id: int, status: MaterialStatus) -> bool:
+        """Меняет статус только у PENDING-материала. False — уже обработан/не найден."""
+        stmt = (
+            update(Material)
+            .where(
+                Material.material_id == material_id,
+                Material.status == MaterialStatus.PENDING,
             )
-
-            await self.session.commit()
-
-        except IntegrityError as e:
-            await self.session.rollback()
-            raise GroupNotFoundError
+            .values(status=status)
+        )
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return getattr(result, "rowcount", 0) == 1

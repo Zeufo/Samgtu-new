@@ -1,5 +1,5 @@
 from .admin_service import count_active_users
-from .file_service import FileService
+from .file_service import FileService, ModerationCB
 from .notification_service import NotifyUsers
 from .registration_service import (
     RegistartionUser,

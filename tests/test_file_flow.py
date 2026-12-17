@@ -1,0 +1,94 @@
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from database import Base, Group, Material, MaterialStatus, MaterialType, Subject
+from handlers.files import _is_allowed_document
+from services import FileService
+from utils import FileSizeMiddleware
+
+
+@pytest.mark.parametrize(
+    ("mime", "name", "expected"),
+    [
+        ("application/pdf", "file.pdf", True),
+        ("application/msword", "file.doc", True),
+        (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "file.docx",
+            True,
+        ),
+        ("application/octet-stream", "file.DOCX", True),
+        ("image/png", "file.png", False),
+        ("application/pdf", None, True),
+    ],
+)
+def test_allowed_document(mime: str, name: str | None, expected: bool) -> None:
+    document = SimpleNamespace(mime_type=mime, file_name=name)
+    assert _is_allowed_document(document) is expected
+
+
+async def test_file_size_middleware() -> None:
+    middleware = FileSizeMiddleware(max_size=10)
+    called = False
+
+    async def handler(event, data):
+        nonlocal called
+        called = True
+        return "ok"
+
+    assert await middleware(handler, SimpleNamespace(document=SimpleNamespace(file_size=11)), {}) is None
+    assert called is False
+
+    assert await middleware(handler, SimpleNamespace(document=SimpleNamespace(file_size=10)), {}) == "ok"
+    assert called is True
+
+
+async def test_set_status_only_for_pending() -> None:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        material = Material(
+            group_id=1,
+            subject="Математика",
+            title="t",
+            type=MaterialType.LAB,
+            year=2026,
+            status=MaterialStatus.PENDING,
+            file_id="f",
+            file_unique_id="u",
+            file_hash="h",
+            faculty="ИАИТ",
+            course=1,
+            loaded_by=1,
+        )
+        session.add(material)
+        await session.commit()
+
+        service = FileService(session)
+        assert await service.set_status(material.material_id, MaterialStatus.ACCEPTED) is True
+        assert await service.set_status(material.material_id, MaterialStatus.DECLINED) is False
+
+    await engine.dispose()
+
+
+async def test_get_subjects_only_for_group() -> None:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        session.add(Group(group_id=1, group_name="ИАИТ108", faculty_id=1, course=1))
+        session.add(Subject(group_id=1, subject="Математика", created_at=1))
+        session.add(Subject(group_id=1, subject="Физика", created_at=1))
+        await session.commit()
+
+        subjects = await FileService(session).get_subjects("ИАИТ", "108", 1)
+        assert subjects == ["Математика", "Физика"]
+
+    await engine.dispose()
