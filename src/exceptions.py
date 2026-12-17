@@ -8,3 +8,11 @@ class StorageNotConfigured(RuntimeError):
 
 class GroupNotFoundError(Exception):
     """Не найдена группа в базе, нарушение Foreign Key"""
+
+
+class SubjectNotFoundError(Exception):
+    """Предмет не найден для выбранной группы"""
+
+
+class FileHashError(Exception):
+    """Не удалось скачать файл для расчёта хэша"""

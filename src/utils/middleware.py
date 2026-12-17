@@ -48,6 +48,31 @@ class AntiSpamMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
+class FileSizeMiddleware(BaseMiddleware):
+    """Не пропускает документы больше заданного размера."""
+
+    def __init__(self, max_size: int = 50 * 1024 * 1024) -> None:
+        self.max_size = max_size
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, Dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: Dict[str, Any],
+    ) -> Any:
+        message = event.message if isinstance(event, Update) else event
+        document = getattr(message, "document", None)
+
+        if document is not None and document.file_size and document.file_size > self.max_size:
+            if isinstance(message, Message):
+                await message.reply(
+                    f"Файл слишком большой. Максимум — {self.max_size // (1024 * 1024)} МБ."
+                )
+            return None
+
+        return await handler(event, data)
+
+
 class InaccessibleMessageMiddleware(BaseMiddleware):
     """Не даёт упасть хендлерам callback'ов на удалённой/недоступной карточке."""
 
