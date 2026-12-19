@@ -7,7 +7,8 @@ from loguru import logger
 
 from config import ALL_GROUPS_LINK, SCHD_LINK, SITE_LINK, spy
 from exceptions import ScheduleFetchError
-from parse.datacleaner import clean_schedule, faculties_formatter, parse_groups_formatter
+
+from .parser import clean_schedule, faculties_formatter, parse_groups_formatter
 
 
 class Parser(abc.ABC):

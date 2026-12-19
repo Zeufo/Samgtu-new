@@ -1,7 +1,7 @@
 import typing
 
 from loguru import logger
-from sqlalchemy import and_, bindparam, delete, func, select, update
+from sqlalchemy import Table, and_, bindparam, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -178,7 +178,7 @@ class ScheduleService:
 
         # Core-таблица, а не ORM-модель: executemany с произвольным WHERE
         # не должен уходить в ORM bulk-update по первичному ключу.
-        schedule_table = Schedule.__table__
+        schedule_table = typing.cast(Table, Schedule.__table__)
 
         stmt = (
             update(schedule_table)
@@ -234,7 +234,7 @@ class ScheduleService:
         if not records:
             return
 
-        schedule_table = Schedule.__table__
+        schedule_table = typing.cast(Table, Schedule.__table__)
 
         stmt = (
             update(schedule_table)

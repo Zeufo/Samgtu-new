@@ -3,11 +3,13 @@ import typing
 
 from loguru import logger
 from psycopg_pool import AsyncConnectionPool
-from sqlalchemy import text
+from sqlalchemy import and_, bindparam, delete, desc, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import DBNAME, HOST, PASSWORD, PORT, USER
-from database.models import AsyncSessionLocal, Base, engine
+from database import AsyncSessionLocal, Group, Schedule, User
+from database.models import AsyncSessionLocal, Base, Subject, engine
 
 
 class DBConnect(abc.ABC):
@@ -108,3 +110,23 @@ class PostgreFillTablesCreation(DBFillTable):
 
         except Exception as e:
             logger.opt(exception=e).critical("Cant fill the tables")
+
+        @staticmethod
+        async def get_schedules_for_subject_query(session: AsyncSession) -> list[tuple[int, str]]:
+            # return a list of schedule which nedded in fill_subjects func
+            # sorted by DESC, LIMIT = 25. unique groups only
+
+            query = (
+                select(Schedule.group_id, Schedule.week_num)
+                .distinct(
+                    Schedule.group_id
+                )  # AFTER Group, having and where BEFORE order_by and limit
+                .order_by(Schedule.group_id, desc(Schedule.week_num))
+                .limit(30)
+            )
+
+            result = await session.execute(query)
+
+        @staticmethod
+        async def fill_subjects(to_insert: list[tuple[int, str]]) -> None:
+            query = insert(Subject)

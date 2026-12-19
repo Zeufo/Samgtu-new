@@ -139,4 +139,6 @@ class Subject(Base):
 
     group_id: Mapped[int] = mapped_column(ForeignKey("all_groups.group_id"), primary_key=True)
     subject: Mapped[str] = mapped_column(primary_key=True)
-    created_at: Mapped[int] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

@@ -1,2 +1,2 @@
-from .datacleaner import clean_schedule, faculties_formatter, parse_groups_formatter
-from .parse import HTTPFacultyParser, HTTPGroupParser, HTTPScheduleParser
+from .fetcher import HTTPFacultyParser, HTTPGroupParser, HTTPScheduleParser
+from .parser import clean_schedule, faculties_formatter, parse_groups_formatter

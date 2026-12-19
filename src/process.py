@@ -4,6 +4,8 @@ import aiohttp
 from aiogram import Bot, Dispatcher
 from loguru import logger
 from sqlalchemy import text
+from sqlalchemy.engine import result
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import BOT_TOKEN
 from database import (
@@ -16,25 +18,42 @@ from parse import HTTPFacultyParser, HTTPGroupParser
 from utils import AlchemyMiddleware, AntiSpamMiddleware, ChangesProcess
 
 
+
+async def is_groups_table_empty(session: AsyncSession) -> bool:
+    result = await session.execute(text("SELECT * FROM all_groups"))
+    return True if result else False
+
+
+async def is_subjects_table_empty(session: AsyncSession) -> bool:
+    result = await session.execute(text("SELECT * FROM subjects"))
+    return True if result else False
+
+
 class ProgrammProcess:
     async def preparation(self) -> None:
-        await PostgreDBTablesCreation.create()
+        try:
+            await PostgreDBTablesCreation.create()
+            async with AsyncSessionLocal() as session:
+                self.is_groups_table_empty = await is_groups_table_empty(session)
+                self.is_materials_table_empty = await is_subjects_table_empty(session)
 
-        async with AsyncSessionLocal() as first_start_checker:
-            result = await first_start_checker.execute(text("SELECT * FROM all_groups"))
-            result = result.first()
+                if not self.is_groups_table_empty:
+                    logger.info("Groups table is empty, starting filling process...")
+                    async with aiohttp.ClientSession() as http_session:
+                        faculties = await HTTPFacultyParser.parse(http_session)
+                        groups = await HTTPGroupParser.parse(http_session, faculties)
 
-            logger.warning(f"first_start_checker is {result}")
-            if result is None:
-                logger.info("Groups table is empty, starting filling process...")
-                async with aiohttp.ClientSession() as session:
-                    faculties = await HTTPFacultyParser.parse(session)
+                        async with AsyncSessionLocal() as session:
+                            await PostgreFillTablesCreation.fill(groups)
 
-                    groups = await HTTPGroupParser.parse(session, faculties)
-                    await PostgreFillTablesCreation.fill(groups)
-            else:
-                logger.info("Groups table has data, continue...")
-                await first_start_checker.close()
+                if not self.is_materials_table_empty:
+                    logger.info("Groups table has data, continue...")
+                    async with AsyncSessionLocal() as session:
+
+
+        except Exception as e:
+            logger.warning(f"Something went wrong in preparation... {e}")
+
 
     async def main_process(self) -> None:
         bot = Bot(token=BOT_TOKEN)
