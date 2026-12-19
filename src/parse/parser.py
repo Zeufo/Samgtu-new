@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import bs4
 from loguru import logger
+from sqlalchemy.ext.asyncio import AsyncSession
 
 TZ_SAMARA = ZoneInfo("Europe/Samara")
 
@@ -140,3 +141,6 @@ async def parse_groups_formatter():
             groups_info.append(to_insert)
 
     return add_groups_to_info
+
+
+async def pick_subjects_from_schedules() -> tuple: ...
