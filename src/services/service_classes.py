@@ -107,6 +107,15 @@ class GroupService:
 
         return result.scalar_one_or_none()
 
+    async def get_names(self, faculty: str, course: int) -> list[str]:
+        query = (
+            select(Group.group_name)
+            .where(Group.course == course, Group.group_name.like(f"{faculty}%"))
+            .order_by(Group.group_name)
+        )
+        result = await self.session.scalars(query)
+        return list(result.all())
+
 
 @typing.final
 class ScheduleService:

@@ -16,3 +16,7 @@ class SubjectNotFoundError(Exception):
 
 class FileHashError(Exception):
     """Не удалось скачать файл для расчёта хэша"""
+
+
+class DuplicateMaterialError(Exception):
+    """Материал с таким хэшем уже загружен для этой группы"""
