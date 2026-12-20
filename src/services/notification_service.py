@@ -24,4 +24,4 @@ class NotifyUsers(Notifier):
                 await asyncio.sleep(0.3)
 
             except Exception as e:
-                logger.warning(f"problem found! {e}")
+                logger.warning("problem found! ({})", type(e).__name__)

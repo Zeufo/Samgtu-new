@@ -3,13 +3,14 @@ import typing
 
 from loguru import logger
 from psycopg_pool import AsyncConnectionPool
-from sqlalchemy import and_, bindparam, delete, desc, func, select, text, update
+from sqlalchemy import desc, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import DBNAME, HOST, PASSWORD, PORT, USER
-from database import AsyncSessionLocal, Group, Schedule, User
-from database.models import AsyncSessionLocal, Base, Subject, engine
+from parse import pick_subjects_from_schedules
+
+from .models import AsyncSessionLocal, Base, Schedule, Subject, engine
 
 
 class DBConnect(abc.ABC):
@@ -80,7 +81,8 @@ class PostgreDBTablesCreation(DBTablesCreator):
                 await conn.close()
 
         except Exception as e:
-            logger.exception("Problem with creating tables", e)
+            logger.opt(exception=e).critical("Database unavailable: cannot create tables")
+            raise
 
 
 @typing.final
@@ -110,23 +112,45 @@ class PostgreFillTablesCreation(DBFillTable):
 
         except Exception as e:
             logger.opt(exception=e).critical("Cant fill the tables")
+            raise
 
-        @staticmethod
-        async def get_schedules_for_subject_query(session: AsyncSession) -> list[tuple[int, str]]:
-            # return a list of schedule which nedded in fill_subjects func
-            # sorted by DESC, LIMIT = 25. unique groups only
+    @staticmethod
+    async def get_schedules_for_subject_query(session: AsyncSession) -> list[tuple[int, str]]:
+        """Последнее расписание каждой группы, из которого достанем предметы."""
+        query = (
+            select(Schedule.group_id, Schedule.schedule_json)
+            .distinct(Schedule.group_id)
+            .order_by(Schedule.group_id, desc(Schedule.week_num))
+        )
 
-            query = (
-                select(Schedule.group_id, Schedule.week_num)
-                .distinct(
-                    Schedule.group_id
-                )  # AFTER Group, having and where BEFORE order_by and limit
-                .order_by(Schedule.group_id, desc(Schedule.week_num))
-                .limit(30)
-            )
+        result = await session.execute(query)
+        formatted_data: list[tuple[int, str]] = []
 
-            result = await session.execute(query)
+        for group_id, raw_schedule in result.all():
+            await pick_subjects_from_schedules(group_id, raw_schedule, formatted_data)
 
-        @staticmethod
-        async def fill_subjects(to_insert: list[tuple[int, str]]) -> None:
-            query = insert(Subject)
+        return formatted_data
+
+    @staticmethod
+    async def fill_subjects(to_insert: list[tuple[int, str]]) -> None:
+        """Вставляет уникальные предметы групп, существующие не трогает."""
+        if not to_insert:
+            return
+
+        unique = list(dict.fromkeys(to_insert))
+        params = [{"group_id": group_id, "subject": subject} for group_id, subject in unique]
+
+        stmt = (
+            insert(Subject)
+            .values(params)
+            .on_conflict_do_nothing(index_elements=["group_id", "subject"])
+        )
+
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(stmt)
+                await conn.commit()
+            logger.info(f"Subjects filled: {len(params)}")
+        except Exception as e:
+            logger.opt(exception=e).critical("Cant fill subjects")
+            raise

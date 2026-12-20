@@ -23,8 +23,12 @@ try:
     USER = os.getenv("DB_USER")
     PASSWORD = os.getenv("DB_PASSWORD")
     HOST = os.getenv("DB_HOST")
-    PORT = os.getenv("DB_PORT")
-    DATABASE_URL = f"postgresql+asyncpg://{USER}:{PASSWORD}@{HOST}/{DBNAME}"
+    PORT = os.getenv("DB_PORT", "5432")
+
+    _host_in_url = HOST or ""
+    if ":" in _host_in_url and not _host_in_url.startswith("["):
+        _host_in_url = f"[{_host_in_url}]"
+    DATABASE_URL = f"postgresql+asyncpg://{USER}:{PASSWORD}@{_host_in_url}:{PORT}/{DBNAME}"
 
 except Exception:
     raise RuntimeError

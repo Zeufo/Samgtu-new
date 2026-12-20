@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import STORAGE_CHAT_ID
 from database import MATERIAL_TYPE_BY_LABEL, Material, MaterialStatus, MaterialType, Subject
 from exceptions import (
+    DuplicateMaterialError,
     FileHashError,
     GroupNotFoundError,
     StorageNotConfigured,
@@ -45,7 +46,8 @@ class FileService:
         try:
             file = await bot.get_file(file_id)
         except (TelegramAPIError, aiohttp.ClientError, OSError) as e:
-            raise FileHashError(str(e)) from e
+            logger.warning("file_hash: get_file failed ({})", type(e).__name__)
+            raise FileHashError("Не удалось получить файл") from None
 
         if file.file_path is None:
             raise FileHashError("Telegram не отдаёт файл для скачивания")
@@ -53,12 +55,16 @@ class FileService:
         try:
             buffer = await bot.download_file(file.file_path, timeout=60)
         except (TelegramAPIError, aiohttp.ClientError, OSError) as e:
-            raise FileHashError(str(e)) from e
+            logger.warning("file_hash: download failed ({})", type(e).__name__)
+            raise FileHashError("Не удалось скачать файл") from None
 
         if buffer is None:
             raise FileHashError("Не удалось скачать файл")
 
         return hashlib.sha256(buffer.read()).hexdigest()
+
+    async def get_groups(self, faculty: str, course: int) -> list[str]:
+        return await self.groups.get_names(faculty, course)
 
     async def get_subjects(self, faculty: str, group: str, course: int) -> list[str]:
         group_name = self.normalize_group(faculty, group)
@@ -96,6 +102,15 @@ class FileService:
         if group_id is None:
             raise GroupNotFoundError
 
+        file_hash = await self.file_hash(bot, file_id)
+        duplicate = await self.session.scalar(
+            select(Material.material_id)
+            .where(Material.file_hash == file_hash)
+            .limit(1)
+        )
+        if duplicate is not None:
+            raise DuplicateMaterialError
+
         material = Material(
             group_id=group_id,
             subject=subject,
@@ -105,7 +120,7 @@ class FileService:
             status=MaterialStatus.PENDING,
             file_id=file_id,
             file_unique_id=file_unique_id,
-            file_hash=await self.file_hash(bot, file_id),
+            file_hash=file_hash,
             faculty=faculty,
             course=course,
             loaded_by=user_id,

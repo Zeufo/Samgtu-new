@@ -4,7 +4,6 @@ from zoneinfo import ZoneInfo
 
 import bs4
 from loguru import logger
-from sqlalchemy.ext.asyncio import AsyncSession
 
 TZ_SAMARA = ZoneInfo("Europe/Samara")
 
@@ -143,4 +142,23 @@ async def parse_groups_formatter():
     return add_groups_to_info
 
 
-async def pick_subjects_from_schedules() -> tuple: ...
+_LESSON_TYPE_RE = re.compile(
+    r"\((?:лекция|лекц\.?|лаба|лаб\.?|практика|практ\.?|семинар|экз\.?)\)",
+    re.IGNORECASE,
+)
+
+
+def subject_from_lesson(para: str) -> str:
+    subject = para.split("ауд.")[0]
+    subject = _LESSON_TYPE_RE.sub(" ", subject)
+    return " ".join(subject.split())
+
+
+async def pick_subjects_from_schedules(
+    group_id: int, schedule_from_db: list, add_here: list[tuple[int, str]]
+) -> None:
+    for day in schedule_from_db:
+        for lesson in (day.get("lessons") or {}).values():
+            subject = subject_from_lesson(lesson.get("пара") or "")
+            if subject and subject != "Выходной":
+                add_here.append((group_id, subject))

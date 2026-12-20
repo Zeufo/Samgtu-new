@@ -5,4 +5,4 @@ from .middleware import (
     FileSizeMiddleware,
     InaccessibleMessageMiddleware,
 )
-from .monitoring import ChangesProcess, changes_monitoring, schedule_hash
+from .monitoring import ChangesProcess, schedule_hash
