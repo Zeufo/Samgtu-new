@@ -3,38 +3,48 @@ import asyncio
 import aiohttp
 from aiogram import Bot, Dispatcher
 from loguru import logger
-from sqlalchemy import text
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import BOT_TOKEN
 from database import (
     AsyncSessionLocal,
+    Group,
     PostgreDBTablesCreation,
     PostgreFillTablesCreation,
 )
 from handlers import get_main_router
 from parse import HTTPFacultyParser, HTTPGroupParser
-from utils import AlchemyMiddleware, AntiSpamMiddleware, ChangesProcess
+from utils import ActivityMiddleware, AlchemyMiddleware, AntiSpamMiddleware, ChangesProcess
+
+
+async def is_groups_table_empty(session: AsyncSession) -> bool:
+    result = await session.execute(select(Group.group_id).limit(1))
+    return result.first() is None
 
 
 class ProgrammProcess:
     async def preparation(self) -> None:
-        await PostgreDBTablesCreation.create()
+        try:
+            await PostgreDBTablesCreation.create()
 
-        async with AsyncSessionLocal() as first_start_checker:
-            result = await first_start_checker.execute(text("SELECT * FROM all_groups"))
-            result = result.first()
+            async with AsyncSessionLocal() as session:
+                groups_empty = await is_groups_table_empty(session)
 
-            logger.warning(f"first_start_checker is {result}")
-            if result is None:
+            if groups_empty:
                 logger.info("Groups table is empty, starting filling process...")
-                async with aiohttp.ClientSession() as session:
-                    faculties = await HTTPFacultyParser.parse(session)
+                async with aiohttp.ClientSession() as http_session:
+                    faculties = await HTTPFacultyParser.parse(http_session)
+                    groups = await HTTPGroupParser.parse(http_session, faculties)
+                await PostgreFillTablesCreation.fill(groups)
 
-                    groups = await HTTPGroupParser.parse(session, faculties)
-                    await PostgreFillTablesCreation.fill(groups)
-            else:
-                logger.info("Groups table has data, continue...")
-                await first_start_checker.close()
+            async with AsyncSessionLocal() as session:
+                subjects = await PostgreFillTablesCreation.get_schedules_for_subject_query(session)
+            await PostgreFillTablesCreation.fill_subjects(subjects)
+
+        except Exception as e:
+            logger.exception(f"Something went wrong in preparation... {e}")
+            raise
 
     async def main_process(self) -> None:
         bot = Bot(token=BOT_TOKEN)
@@ -48,6 +58,7 @@ class ProgrammProcess:
 
         dp.include_router(get_main_router())
         dp.update.middleware(AlchemyMiddleware(session_factory=AsyncSessionLocal))
+        dp.update.middleware(ActivityMiddleware(session_factory=AsyncSessionLocal))
         dp.update.outer_middleware(AntiSpamMiddleware(0.3))
 
         logger.info("Starting bot...")
@@ -59,7 +70,7 @@ class ProgrammProcess:
                 httpsession,
                 AsyncSessionLocal,
                 bot,
-                notifications_enabled=False,
+                notifications_enabled=True,
             )
 
             try:
@@ -75,5 +86,5 @@ class ProgrammProcess:
                 task1.cancel()  # type:ignore
                 task2.cancel()  # type:ignore
 
-                await asyncio.gather(task1, task2, return_exceptions=True)  # type:ignore
+                await asyncio.gather(task1, return_exceptions=True)  # type:ignore ADD TASK TWO HERE
                 logger.info("Tasks are closed")

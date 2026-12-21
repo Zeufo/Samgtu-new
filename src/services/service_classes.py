@@ -1,7 +1,7 @@
 import typing
 
 from loguru import logger
-from sqlalchemy import and_, bindparam, delete, func, select, update
+from sqlalchemy import Table, and_, bindparam, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ class UserService:
         course: int,
         faculty: str,
         group_id: int,
-        last_time_active: str,
+        registration_time: str,
     ) -> User:
 
         new_user = User(
@@ -32,7 +32,7 @@ class UserService:
             course=course,
             faculty=faculty,
             group_id=group_id,
-            last_time_active=last_time_active,
+            registration_time=registration_time,
         )
 
         stmt = insert(User).values(
@@ -40,7 +40,7 @@ class UserService:
             course=course,
             faculty=faculty,
             group_id=group_id,
-            last_time_active=last_time_active,
+            registration_time=registration_time,
         )
 
         # if user exists set this values at...
@@ -50,7 +50,7 @@ class UserService:
                 "course": stmt.excluded.course,
                 "faculty": stmt.excluded.faculty,
                 "group_id": stmt.excluded.group_id,
-                "last_time_active": stmt.excluded.last_time_active,
+                "registration_time": stmt.excluded.registration_time,
             },
         )
 
@@ -63,6 +63,23 @@ class UserService:
         result = await self.session.execute(query)
 
         return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_user_full_study_info(
+        session: AsyncSession, user_id: int
+    ) -> tuple[str, int, str] | None:
+        """Возвращает (факультет, курс, название группы) или None для незарегистрированного."""
+        query = (
+            select(User.faculty, User.course, Group.group_name)
+            .join(Group, User.group_id == Group.group_id)
+            .where(User.user_id == user_id)
+        )
+        result = await session.execute(query)
+        row = result.one_or_none()
+        if row is None:
+            return None
+        faculty, course, group_name = row
+        return faculty, course, group_name
 
     async def get_all_users_in_group(self, group_id: int):
         query = select(User.user_id).where(User.group_id == group_id)
@@ -106,6 +123,15 @@ class GroupService:
         result = await self.session.execute(query)
 
         return result.scalar_one_or_none()
+
+    async def get_names(self, faculty: str, course: int) -> list[str]:
+        query = (
+            select(Group.group_name)
+            .where(Group.course == course, Group.group_name.like(f"{faculty}%"))
+            .order_by(Group.group_name)
+        )
+        result = await self.session.scalars(query)
+        return list(result.all())
 
 
 @typing.final
@@ -178,7 +204,7 @@ class ScheduleService:
 
         # Core-таблица, а не ORM-модель: executemany с произвольным WHERE
         # не должен уходить в ORM bulk-update по первичному ключу.
-        schedule_table = Schedule.__table__
+        schedule_table = typing.cast(Table, Schedule.__table__)
 
         stmt = (
             update(schedule_table)
@@ -234,7 +260,7 @@ class ScheduleService:
         if not records:
             return
 
-        schedule_table = Schedule.__table__
+        schedule_table = typing.cast(Table, Schedule.__table__)
 
         stmt = (
             update(schedule_table)

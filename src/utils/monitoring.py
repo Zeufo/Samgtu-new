@@ -12,8 +12,7 @@ from loguru import logger
 
 from config import PROXY_LINK, SITE_LINK, TZ_SAMARA, WeekState
 from parse import HTTPScheduleParser
-from services import NotifyUsers, ScheduleService, UserService, date_setter
-from services.service_classes import ScheduleSnapshot
+from services import NotifyUsers, ScheduleService, ScheduleSnapshot, UserService, date_setter
 
 MONITORING_INTERVAL_SECONDS = 1200
 GROUP_PARSE_DELAY_SECONDS = 0.3
@@ -45,8 +44,8 @@ async def week_changes_monitoring(http_session: aiohttp.ClientSession) -> bool:
             WeekState.week = int(option["value"])  # type:ignore
             return True
 
-    except Exception:
-        logger.exception("Problem with week monitoring...")
+    except Exception as e:
+        logger.warning("Problem with week monitoring... ({})", type(e).__name__)
         return False
 
 
@@ -203,16 +202,10 @@ class ChangesProcess:
         week: int = week_after
         self.time_now = time_now
 
-        logger.info(
-            f"Снимок недели: сайт={week_after}, "
-            f"время={time_now:%Y-%m-%d %H:%M:%S}"
-        )
+        logger.info(f"Снимок недели: сайт={week_after}, время={time_now:%Y-%m-%d %H:%M:%S}")
 
         for target_week, is_next in ((week, False), (week + 1, True)):
-            logger.info(
-                f"Проверяю неделю {target_week} "
-                f"({'следующая' if is_next else 'текущая'})"
-            )
+            logger.info(f"Проверяю неделю {target_week} ({'следующая' if is_next else 'текущая'})")
 
             try:
                 await self._schedule_changes_monitoring_cycle(target_week, is_next)
@@ -384,127 +377,3 @@ class ChangesProcess:
             )
         elif to_update_full:
             logger.info(f"Неделя {week}: изменения есть, но уведомления отключены")
-
-
-async def changes_monitoring(
-    http_session: aiohttp.ClientSession,
-    session_maker,
-    bot: aiogram.Bot,
-    NOTIFICATIONS_ENABLED: bool = False,
-) -> None:
-    await asyncio.sleep(10)
-    local_week = int(WeekState.week)
-    is_next = False
-    while True:
-        notify_users = NotifyUsers(bot)
-
-        async with session_maker() as session:
-            schedule_serv = ScheduleService(session)
-            user_service = UserService(session)
-            week: int = WeekState.week
-
-            try:
-                week: int = WeekState.week
-                time_now = datetime.now(TZ_SAMARA)
-
-                rows = await schedule_serv.get_groups_id(local_week)  # [(id1, id2, id3)]
-                logger.debug(f"rows is... {rows}")
-
-                if rows:
-                    for group in rows:  # row here is group id
-                        await asyncio.sleep(1)
-
-                        row = group[0]
-                        logger.debug(f"checking for {row}")
-
-                        try:
-                            new_schd = await HTTPScheduleParser.parse(http_session, row, local_week)
-                        except Exception as e:
-                            logger.warning(f"Problem with parsing {row} at {local_week}... {e}")
-                            continue
-
-                        await date_setter(new_schd, is_next, time_now)
-                        new_hash = schedule_hash(new_schd)
-
-                        data = await schedule_serv.get_schedule_and_hash(
-                            local_week, row
-                        )  # [( [{}], 'str')]
-
-                        old_schd = data[0][0]  # type:ignore
-                        old_hash = data[0][1]  # type:ignore
-
-                        if (
-                            old_schd is None or old_hash is None
-                        ):  # Эт кстати очень плохо. в начале года руинит если расписания нет
-                            logger.info(f"Schedule is None for  {row} at {week}... why?")
-                            if new_schd:
-                                to_update = {
-                                    "schedule_json": new_schd,
-                                    "hash": new_hash,
-                                    "last_updated": int(time_now.timestamp()),
-                                    "last_updated_formated": time_now.strftime("%d %B %H:%M"),
-                                }
-
-                                await schedule_serv.update_schedule_in_monitoring(
-                                    local_week, row, to_update
-                                )
-                                logger.debug("Updated")
-
-                                if NOTIFICATIONS_ENABLED:
-                                    logger.info(f"NOTIFY {row} group")
-                                    changes = "Обнаружено изменение в расписании!\nПохоже поставили пары.\nРазраб криворукий, поэтому, пожалуйста, проверьте сами.\n /week\n/nextweek"
-                                    users = await user_service.get_all_users_in_group(row)
-                                    if users and NOTIFICATIONS_ENABLED:
-                                        await notify_users.send(users, changes, bot)
-
-                            continue
-
-                        if new_hash == old_hash:
-                            update = {
-                                "last_updated_formated": time_now.strftime("%d %B %H:%M"),
-                                "last_updated": int(time_now.timestamp()),
-                            }
-                            await schedule_serv.update_schedule_in_monitoring(
-                                local_week, row, update
-                            )
-                            continue
-
-                        else:
-                            logger.warning(f"Schedule changed for {row}... starting alarm")
-
-                            changes = await schedule_diff_seeker(old_schd, new_schd)
-
-                            to_update = {
-                                "schedule_json": new_schd,
-                                "hash": new_hash,
-                                "last_updated": int(time_now.timestamp()),
-                                "last_updated_formated": time_now.strftime("%d %B %H:%M"),
-                            }
-
-                            await schedule_serv.update_schedule_in_monitoring(
-                                local_week, row, to_update
-                            )
-                            logger.debug("Updated")
-
-                            if NOTIFICATIONS_ENABLED:
-                                users = await user_service.get_all_users_in_group(row)
-                                logger.info(f"users for notify is {users}")
-                                if users and NOTIFICATIONS_ENABLED:
-                                    await notify_users.send(users, changes, bot)
-
-                        await asyncio.sleep(2)
-
-                if local_week == WeekState.week:
-                    local_week += 1
-                    is_next = True
-                else:
-                    local_week = WeekState.week
-                    is_next = False
-            except asyncio.CancelledError:
-                raise
-
-            except Exception as e:
-                logger.warning(f"Problem with monitoring... {e}")
-                await asyncio.sleep(60)  # 60
-
-        await asyncio.sleep(1800)

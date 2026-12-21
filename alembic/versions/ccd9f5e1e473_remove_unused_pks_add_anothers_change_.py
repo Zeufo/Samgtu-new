@@ -20,6 +20,23 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Старый FK (в т.ч. NOT VALID) мешает менять типы и удалять UNIQUE на group_id.
+    op.execute("""
+        DO $$
+        DECLARE r record;
+        BEGIN
+            FOR r IN
+                SELECT conname
+                FROM pg_constraint
+                WHERE conrelid = 'users'::regclass
+                  AND confrelid = 'all_groups'::regclass
+                  AND contype = 'f'
+            LOOP
+                EXECUTE format('ALTER TABLE users DROP CONSTRAINT %I', r.conname);
+            END LOOP;
+        END $$;
+    """)
+
     # 1. Чистим возможные дубли в schedule, пока ещё есть db_id
     op.execute("""
         DELETE FROM schedule a
@@ -44,6 +61,15 @@ def upgrade() -> None:
     )
     op.alter_column(
         "users", "group_id", existing_type=sa.BIGINT(), type_=sa.Integer(), existing_nullable=False
+    )
+
+    # 3.1. user_id — Telegram id, гарантируем BIGINT (в Integer такие id не влезают)
+    op.alter_column(
+        "users",
+        "user_id",
+        existing_type=sa.Integer(),
+        type_=sa.BigInteger(),
+        existing_nullable=False,
     )
 
     # 4. Удаляем старые колонки db_id (вместе с ними в Postgres удалятся старые *_pkey) и in_use
@@ -73,6 +99,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # user_id намеренно остаётся BIGINT: Telegram id может переполнить Integer.
     # 1. Удаляем внешний ключ по его имени
     op.drop_constraint("fk_users_group_id_all_groups", "users", type_="foreignkey")
 

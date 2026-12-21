@@ -6,11 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from config import TZ_SAMARA
-from services import date_setter
-from services.service_classes import ScheduleSnapshot
+from services import ScheduleSnapshot, date_setter
 from utils.monitoring import (
     ChangesProcess,
-    changes_monitoring,
     is_week_snapshot_consistent,
     schedule_diff_seeker,
     schedule_hash,
@@ -338,124 +336,4 @@ async def test_week_changes_monitoring_returns_false_without_selector():
     assert mock_week_state.week == 1
 
 
-# ==========================================
-# 4. ТЕСТ ОСНОВНОГО ЦИКЛА МОНИТОРИНГА
-# ==========================================
-@pytest.mark.asyncio
-async def test_changes_monitoring_when_schedule_changed(base_schedule, updated_schedule, mock_bot):
-    """Сценарий: расписание изменилось -> обновляем БД и отправляем пуш пользователям."""
-    group_id = 101
-    old_hash = schedule_hash(base_schedule)
 
-    # 1. Мокаем сервисы БД
-    mock_schedule_service = AsyncMock()
-    mock_schedule_service.get_groups_id.return_value = [(group_id,)]
-    # Возвращаем старое расписание и старый хеш
-    mock_schedule_service.get_schedule_and_hash.return_value = [(base_schedule, old_hash)]
-
-    mock_user_service = AsyncMock()
-    mock_user_service.get_all_users_in_group.return_value = [
-        12345,
-        67890,
-    ]  # telegram user_ids
-
-    # 2. Мокаем парсер (он возвращает НОВОЕ расписание)
-    mock_parser = AsyncMock()
-    mock_parser.parse.return_value = updated_schedule
-
-    # 3. Мокаем сессию БД (async context manager)
-    mock_db_session = AsyncMock()
-    mock_session_maker = MagicMock()
-    mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db_session)
-    mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
-
-    mock_http_session = MagicMock()
-
-    # Патчим зависимости
-    with (
-        patch("utils.monitoring.ScheduleService", return_value=mock_schedule_service),
-        patch("utils.monitoring.UserService", return_value=mock_user_service),
-        patch("utils.monitoring.HTTPScheduleParser", mock_parser),
-        patch("utils.monitoring.date_setter", AsyncMock()),
-        patch("utils.monitoring.NotifyUsers") as MockNotifyUsers,
-        patch("utils.monitoring.WeekState") as mock_week_state,
-        patch(
-            "asyncio.sleep",
-            side_effect=[None, None, None, None, asyncio.CancelledError],
-        ),
-    ):
-        mock_week_state.week = 1
-        mock_notify_instance = AsyncMock()
-        MockNotifyUsers.return_value = mock_notify_instance
-
-        try:
-            # NOTIFICATIONS_ENABLED=True, иначе ветка отправки пуша не выполняется
-            await changes_monitoring(mock_http_session, mock_session_maker, mock_bot, True)
-        except asyncio.CancelledError:
-            pass
-
-        # ПРОВЕРКИ:
-        # 1. БД обновилась новыми данными
-        mock_schedule_service.update_schedule_in_monitoring.assert_called_once()
-        call_args = mock_schedule_service.update_schedule_in_monitoring.call_args[0]
-        assert call_args[1] == group_id
-        assert call_args[2]["hash"] == schedule_hash(updated_schedule)
-
-        # 2. Уведомление было отправлено
-        mock_notify_instance.send.assert_called_once()
-        users_sent, text_sent, _ = mock_notify_instance.send.call_args[0]
-        assert users_sent == [12345, 67890]
-        assert "🔔 Изменения в расписании:" in text_sent
-
-
-@pytest.mark.asyncio
-async def test_changes_monitoring_when_schedule_NOT_changed(base_schedule, mock_bot):
-    """Сценарий: расписание НЕ изменилось -> обновляем только timestamp, пуш НЕ шлем."""
-    group_id = 101
-    current_hash = schedule_hash(base_schedule)
-
-    mock_schedule_service = AsyncMock()
-    mock_schedule_service.get_groups_id.return_value = [(group_id,)]
-    mock_schedule_service.get_schedule_and_hash.return_value = [(base_schedule, current_hash)]
-
-    mock_user_service = AsyncMock()
-    mock_parser = AsyncMock()
-    mock_parser.parse.return_value = base_schedule  # Возвращает то же самое!
-
-    mock_db_session = AsyncMock()
-    mock_session_maker = MagicMock()
-    mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db_session)
-    mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
-
-    mock_http_session = MagicMock()
-
-    with (
-        patch("utils.monitoring.ScheduleService", return_value=mock_schedule_service),
-        patch("utils.monitoring.UserService", return_value=mock_user_service),
-        patch("utils.monitoring.HTTPScheduleParser", mock_parser),
-        patch("utils.monitoring.date_setter", AsyncMock()),
-        patch("utils.monitoring.NotifyUsers") as MockNotifyUsers,
-        patch("utils.monitoring.WeekState") as mock_week_state,
-        patch(
-            "asyncio.sleep",
-            # 10 + 1 + 1800 -> и на следующей итерации sleep(1) отменяет цикл
-            side_effect=[None, None, None, asyncio.CancelledError],
-        ),
-    ):
-        mock_week_state.week = 1
-        mock_notify_instance = AsyncMock()
-        MockNotifyUsers.return_value = mock_notify_instance
-
-        try:
-            await changes_monitoring(mock_http_session, mock_session_maker, mock_bot)
-        except asyncio.CancelledError:
-            pass
-
-        # ПРОВЕРКИ:
-        # 1. Вызов обновления был (обновили time), но без поля 'hash'
-        mock_schedule_service.update_schedule_in_monitoring.assert_called_once()
-        call_args = mock_schedule_service.update_schedule_in_monitoring.call_args[0]
-        assert "hash" not in call_args[2]
-
-        # 2. Уведомление НЕ отправлялось
-        mock_notify_instance.send.assert_not_called()

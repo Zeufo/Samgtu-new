@@ -21,28 +21,39 @@ docker compose up -d
 
 - [x] Receive change notifications
 
+- [ ] Student work archive
+
 ## Technologies Used
 
 | Layer | Technologies |
 |------|-----------|
-| **Frontend** | aiogram |
-| **Backend** | Python, SQLAlchemy, UV (package manager) |
-| **DataBase** | PostgreSQL |
+| **Telegram bot** | Python 3.14, aiogram 3 |
+| **Database** | PostgreSQL 16, SQLAlchemy, asyncpg, Psycopg |
+| **Migrations** | Alembic |
+| **Data parsing** | aiohttp, requests, BeautifulSoup 4, lxml |
+| **Tooling & deployment** | uv, Docker Compose |
 
 ## 📂 Project Structure
 
 ```text
+├── alembic/                 # Database migration environment
 ├── src/
-│   ├── database/    # SQLAlchemy table models and database logic
-│   ├── handlers/    # aiogram handlers for bot commands
-│   ├── parse/       # Data parsing and cleaning
-│   ├── services/    # Business logic
-│   ├── utils/       # Helper utilities (monitoring, logging)
-│   ├── main.py      # Bot entry point
-│   ├── keyboards.py # Reply keyboards for the bot
-│   ├── process.py   # Main process where everything starts
-│   └── config.py    # Configuration file
-├── pyproject.toml   # Dependencies and configuration (uv, ruff, pyright)
+│   ├── database/            # Database connections and models
+│   ├── handlers/            # Telegram command and message handlers
+│   ├── parse/               # Schedule parsing and data cleaning
+│   ├── services/            # Registration, schedule, notification, and file services
+│   ├── utils/               # Logging, middleware, and monitoring
+│   ├── config.py            # Application configuration
+│   ├── exceptions.py        # Application exceptions
+│   ├── keyboards.py         # Telegram reply keyboards
+│   ├── main.py              # Application entry point
+│   ├── process.py           # Bot process orchestration
+│   └── stub_when_prod_down.py
+├── tests/                   # Automated tests
+├── Dockerfile
+├── docker-compose.yml
+├── pyproject.toml           # Project dependencies and tool configuration
+├── uv.lock
 └── README.md
 ```
 
@@ -63,8 +74,8 @@ To run this project, you need to add the following environment variables to your
 ## Roadmap
 
 - [ ] Redesign UI
-- [ ] Add more functionality
-- [ ] Optimize database queries
+- [x] Add more functionality
+- [x] Optimize database queries
 
 ## Run Locally
 

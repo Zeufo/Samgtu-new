@@ -62,7 +62,7 @@ async def test_bulk_update_full_schedule_and_time(session):
         await schedule_service.bulk_update_only_time(time_updates, commit=False)
 
     session.expire_all()
-    row = await session.get(Schedule, 1)
+    row = await session.get(Schedule, {"week_num": 1, "group_id": 101})
 
     assert row is not None
     assert row.hash == "new"
@@ -103,7 +103,7 @@ async def test_bulk_update_full_schedule_respects_old_hash(session):
         await schedule_service.bulk_update_full_schedule(updates, commit=False)
 
     session.expire_all()
-    row = await session.get(Schedule, 1)
+    row = await session.get(Schedule, {"week_num": 1, "group_id": 101})
 
     assert row is not None
     assert row.hash == "actual"

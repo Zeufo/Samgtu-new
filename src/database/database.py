@@ -3,11 +3,14 @@ import typing
 
 from loguru import logger
 from psycopg_pool import AsyncConnectionPool
-from sqlalchemy import text
+from sqlalchemy import desc, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import DBNAME, HOST, PASSWORD, PORT, USER
-from database.models import AsyncSessionLocal, Base, engine
+from parse import pick_subjects_from_schedules
+
+from .models import AsyncSessionLocal, Base, Schedule, Subject, engine
 
 
 class DBConnect(abc.ABC):
@@ -78,7 +81,8 @@ class PostgreDBTablesCreation(DBTablesCreator):
                 await conn.close()
 
         except Exception as e:
-            logger.exception("Problem with creating tables", e)
+            logger.opt(exception=e).critical("Database unavailable: cannot create tables")
+            raise
 
 
 @typing.final
@@ -86,14 +90,11 @@ class PostgreFillTablesCreation(DBFillTable):
     @staticmethod
     async def fill(to_insert: list) -> None:
         try:
-            for one_group in to_insert:
-                one_group.append(False)
-
             async with engine.begin() as conn:
                 await conn.execute(
                     text("""
-                        INSERT INTO all_groups(group_id, group_name, faculty_id, course, in_use)
-                        VALUES (:group_id, :group_name, :faculty_id, :course, :in_use)
+                        INSERT INTO all_groups(group_id, group_name, faculty_id, course)
+                        VALUES (:group_id, :group_name, :faculty_id, :course)
                     """),
                     [
                         {
@@ -101,7 +102,6 @@ class PostgreFillTablesCreation(DBFillTable):
                             "group_name": row[1],
                             "faculty_id": row[2],
                             "course": row[3],
-                            "in_use": row[4],
                         }
                         for row in to_insert
                     ],
@@ -112,3 +112,45 @@ class PostgreFillTablesCreation(DBFillTable):
 
         except Exception as e:
             logger.opt(exception=e).critical("Cant fill the tables")
+            raise
+
+    @staticmethod
+    async def get_schedules_for_subject_query(session: AsyncSession) -> list[tuple[int, str]]:
+        """Последнее расписание каждой группы, из которого достанем предметы."""
+        query = (
+            select(Schedule.group_id, Schedule.schedule_json)
+            .distinct(Schedule.group_id)
+            .order_by(Schedule.group_id, desc(Schedule.week_num))
+        )
+
+        result = await session.execute(query)
+        formatted_data: list[tuple[int, str]] = []
+
+        for group_id, raw_schedule in result.all():
+            await pick_subjects_from_schedules(group_id, raw_schedule, formatted_data)
+
+        return formatted_data
+
+    @staticmethod
+    async def fill_subjects(to_insert: list[tuple[int, str]]) -> None:
+        """Вставляет уникальные предметы групп, существующие не трогает."""
+        if not to_insert:
+            return
+
+        unique = list(dict.fromkeys(to_insert))
+        params = [{"group_id": group_id, "subject": subject} for group_id, subject in unique]
+
+        stmt = (
+            insert(Subject)
+            .values(params)
+            .on_conflict_do_nothing(index_elements=["group_id", "subject"])
+        )
+
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(stmt)
+                await conn.commit()
+            logger.info(f"Subjects filled: {len(params)}")
+        except Exception as e:
+            logger.opt(exception=e).critical("Cant fill subjects")
+            raise

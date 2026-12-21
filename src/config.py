@@ -20,6 +20,22 @@ class WeekState:
 
 TZ_SAMARA = ZoneInfo("Europe/Samara")
 
+FACULTIES = [
+    "ИАИТ",
+    "ВБШ",
+    "ИИЭГО",
+    "ИНГТ",
+    "ИТФ",
+    "СПО",
+    "СТФ",
+    "ТЭФ",
+    "ФАД",
+    "ФММТ",
+    "ФПГС",
+    "ХТФ",
+    "ЭТФ",
+]
+
 
 USEFUL_LINKS: dict[str, str] = {
     # 📚 Учёба и официальные сервисы
@@ -74,7 +90,7 @@ try:
     USER = os.getenv("DB_USER")
     PASSWORD = os.getenv("DB_PASSWORD")
     HOST = os.getenv("DB_HOST")
-    PORT = os.getenv("DB_PORT")
+    PORT = os.getenv("DB_PORT", "5432")
 
     BOT_TOKEN = os.environ["TEST_BOT_TOKEN"]
     PROXY_LINK = os.environ["PROXY_LINK"]
@@ -84,8 +100,17 @@ try:
     SCHD_LINK = "https://samgtu.ru/students/getschedule?GroupID={groupid}&WeekNumber={weeknumber}"
     GITHUB_LINK = os.getenv("GITHUB_LINK", "неуказано")
     ADMIN_ID = int(os.getenv("ADMIN_ID"))  # type: ignore
+    CONVERT_BOT_USERNAME = os.getenv("CONVERT_BOT_USERNAME", "не указан")
 
-    DATABASE_URL = f"postgresql+asyncpg://{USER}:{PASSWORD}@{HOST}/{DBNAME}"
+    # chat_id канала/чата, куда бот складывает присланные студентами файлы
+    _storage_chat_id = os.getenv("STORAGE_CHAT_ID")
+    STORAGE_CHAT_ID = int(_storage_chat_id) if _storage_chat_id else None
+
+    # IPv6-адрес (::1) в URL должен быть в квадратных скобках
+    _host_in_url = HOST or ""
+    if ":" in _host_in_url and not _host_in_url.startswith("["):
+        _host_in_url = f"[{_host_in_url}]"
+    DATABASE_URL = f"postgresql+asyncpg://{USER}:{PASSWORD}@{_host_in_url}:{PORT}/{DBNAME}"
 
 except Exception as e:
     logger.error(f"Cant load .env data {e}", exc_info=True)

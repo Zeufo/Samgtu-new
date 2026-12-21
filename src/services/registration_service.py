@@ -6,26 +6,10 @@ from aiogram.types import Message, ReplyKeyboardRemove
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import TZ_SAMARA
+from config import FACULTIES, TZ_SAMARA
 from keyboards import admit_decline_kb, schedule_kb
 
 from .service_classes import GroupService, UserService
-
-allowed_table = [
-    "ИАИТ",
-    "ВБШ",
-    "ИИЭГО",
-    "ИНГТ",
-    "ИТФ",
-    "СПО",
-    "СТФ",
-    "ТЭФ",
-    "ФАД",
-    "ФММТ",
-    "ФПГС",
-    "ХТФ",
-    "ЭТФ",
-]
 
 
 class RegistartionUser(StatesGroup):
@@ -111,9 +95,9 @@ async def write_user_service(message: Message, state: FSMContext, session: Async
             faculty = str(data.get("faculty", 0))
             course = int(data.get("course", 0))
 
-            if faculty not in allowed_table:
+            if faculty not in FACULTIES:
                 await message.answer(
-                    f"Факультет не найден, доступные:\n{str(allowed_table)}\n/start",
+                    f"Факультет не найден, доступные:\n{str(FACULTIES)}\n/start",
                     reply_markup=ReplyKeyboardRemove(),
                 )
                 await state.clear()
@@ -143,8 +127,8 @@ async def write_user_service(message: Message, state: FSMContext, session: Async
             logger.info(f"logged succesfully with {course}\t{faculty}\t{group_id}")
             logger.info(f"logged succesfully with {user}")
             await message.answer(
-                "Можете пользоваться ботом\n/commands | доступные команды\n\nРежим оповещения об изменениях работает в тестовом режиме.\nСпасибо за понимание!",
-                 reply_markup=schedule_kb.as_markup(resize_keyboard=True),
+                "Можете пользоваться ботом\n/commands | доступные команды\n\nАрхив студенческих работ находится в тестовом режиме\nСпасибо за понимание!",
+                reply_markup=schedule_kb.as_markup(resize_keyboard=True),
             )
             await state.clear()
             return
