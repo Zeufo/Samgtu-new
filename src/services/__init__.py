@@ -1,5 +1,5 @@
 from .admin_service import count_active_users
-from .file_service import FileService, ModerationCB
+from .load_file_service import LoadFileService, ModerationCB
 from .notification_service import NotifyUsers
 from .registration_service import (
     RegistartionUser,
@@ -15,4 +15,5 @@ from .schedule_service import (
     schedule_day_service,
     schedule_week_service,
 )
+from .stats_service import get_usage_stats
 from .service_classes import GroupService, ScheduleService, ScheduleSnapshot, UserService

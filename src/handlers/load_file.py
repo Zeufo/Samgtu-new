@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import suppress
 from typing import cast
 
@@ -21,15 +22,15 @@ from exceptions import (
     StorageNotConfigured,
     SubjectNotFoundError,
 )
-from services import FileService, ModerationCB
-from utils import FileSizeMiddleware, InaccessibleMessageMiddleware
+from services import LoadFileService, ModerationCB, UserService
+from utils import FileSizeMiddleware, InaccessibleMessageMiddleware, normalize_button_text
 
 router = Router(name=__name__)
 router.callback_query.middleware(InaccessibleMessageMiddleware())
 router.message.middleware(FileSizeMiddleware())
 
-
 class UploadFileStates(StatesGroup):
+    card = State()
     waiting_input = State()
 
 
@@ -43,11 +44,9 @@ class SetOptionCB(CallbackData, prefix="set"):
 
 
 DEFAULT_DATA = {
-    "faculty": "Не выбран",
     "group": "Не указана",
-    "course": "Не выбран",
     "subject": "Не выбран",
-    "title": "Без названия",
+    "description": "Без описания",
     "doc_type": MaterialType.LAB.label,
     "year": "2026",
     "file_id": None,
@@ -55,7 +54,7 @@ DEFAULT_DATA = {
 }
 
 PROMPTS = {
-    "title": "Введите название работы:",
+    "description": "Введите описание работы:",
     "year": "Введите год (например: 2026):",
     "file_id": "Пришлите файл (PDF или Word, документом):",
 }
@@ -75,7 +74,7 @@ def _is_allowed_document(document: Document) -> bool:
 
 
 def _is_upload_button(text: str | None) -> bool:
-    return bool(text) and text.replace(" ", "").upper() == "ЗАГРУЗИТЬФАЙЛ"
+    return normalize_button_text(text) == "ЗАГРУЗИТЬФАЙЛ"
 
 
 def _shorten(text: str, limit: int = 40) -> str:
@@ -90,7 +89,7 @@ def build_card(form: dict) -> tuple[str, InlineKeyboardMarkup]:
         f"🎓 <b>Курс:</b> {form['course']}\n"
         f"👥 <b>Группа:</b> {form['group'].removeprefix(form['faculty'])}\n\n"
         f"📚 <b>Предмет:</b> {form['subject']}\n"
-        f"📝 <b>Название:</b> {form['title']}\n"
+        f"📝 <b>Описание:</b> {form['description']}\n"
         f"📌 <b>Тип:</b> {form['doc_type']}\n"
         f"📅 <b>Год:</b> {form['year']}\n\n"
         f"📎 <b>Файл:</b> {file_status}\n"
@@ -101,7 +100,7 @@ def build_card(form: dict) -> tuple[str, InlineKeyboardMarkup]:
     kb.button(text="🎓 Курс", callback_data=EditFieldCB(field="course"))
     kb.button(text="👥 Группа", callback_data=EditFieldCB(field="group"))
     kb.button(text="📚 Предмет", callback_data=EditFieldCB(field="subject"))
-    kb.button(text="📝 Название", callback_data=EditFieldCB(field="title"))
+    kb.button(text="📝 Описание", callback_data=EditFieldCB(field="description"))
     kb.button(text=f"📌 Тип: {form['doc_type']}", callback_data=EditFieldCB(field="doc_type"))
     kb.button(text="📅 Год", callback_data=EditFieldCB(field="year"))
     kb.button(text="📎 Загрузить файл", callback_data=EditFieldCB(field="file_id"))
@@ -138,25 +137,115 @@ async def _form_or_alert(callback: CallbackQuery, state: FSMContext) -> dict | N
     return form
 
 
-async def _check_parents_set(callback: CallbackQuery, form: dict) -> bool:
-    if form["faculty"] == "Не выбран":
-        await callback.answer("Сначала выберите факультет", show_alert=True)
-        return False
-    if form["course"] == "Не выбран":
-        await callback.answer("Сначала выберите курс", show_alert=True)
-        return False
-    return True
+async def _delete_later(message: Message, delay: int = 5) -> None:
+    await asyncio.sleep(delay)
+    with suppress(Exception):
+        await message.delete()
+
+
+async def _notify_user(message: Message, text: str, delay: int = 5) -> None:
+    with suppress(Exception):
+        await message.delete()
+    warn = await message.answer(text)
+    asyncio.create_task(_delete_later(warn, delay))
+
+
+@router.message(UploadFileStates.card)
+async def on_card_unexpected_message(message: Message) -> None:
+    with suppress(Exception):
+        await message.delete()
+
+
+@router.message(UploadFileStates.waiting_input)
+async def on_user_input(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    field = data.get("editing_field")
+    form = data.get("form")
+    card_msg_id = data.get("card_msg_id")
+
+    if message.bot is None:
+        return
+
+    if None in (field, form, card_msg_id):
+        await state.clear()
+        await _notify_user(message, "Форма устарела, начните заново: /upload")
+        return
+
+    match field:
+        case "file_id":
+            document = message.document
+            if document is None or not _is_allowed_document(document):
+                await _notify_user(
+                    message,
+                    "Пожалуйста, отправьте файл PDF или Word (doc/docx).\n"
+                    f"Для конвертации изображений используйте наш бот {CONVERT_BOT_USERNAME}",
+                )
+                return
+            form["file_id"] = document.file_id  # type:ignore
+            form["file_unique_id"] = document.file_unique_id  # type:ignore
+        case "year":
+            value = (message.text or "").strip()
+            if not value.isdigit():
+                await _notify_user(message, "Введите год числом, например: 2026")
+                return
+            form["year"] = value  # type:ignore
+        case _:
+            value = (message.text or "").strip()
+            if not value or value.startswith("/"):
+                await _notify_user(message, "Пожалуйста, отправьте текстовое сообщение.")
+                return
+            form[field] = value  # type:ignore
+
+    # Убираем сообщение пользователя, чтобы чат оставался чистым.
+    with suppress(Exception):
+        await message.delete()
+
+    await state.set_state(UploadFileStates.card)
+    await state.update_data(form=form)
+
+    text, markup = build_card(form)  # type:ignore
+
+    try:
+        await message.bot.edit_message_text(
+            chat_id=message.chat.id,
+            message_id=card_msg_id,
+            text=text,
+            reply_markup=markup,
+            parse_mode="HTML",
+        )
+    except TelegramBadRequest:
+        # Карточку удалили — присылаем новую и запоминаем её id.
+        sent = await message.answer(text, reply_markup=markup, parse_mode="HTML")
+        await state.update_data(card_msg_id=sent.message_id)
 
 
 @router.message(Command("upload", ignore_case=True))
 @router.message(F.text.func(_is_upload_button))
-async def cmd_upload(message: Message, state: FSMContext) -> None:
+async def cmd_upload(message: Message, state: FSMContext, session: AsyncSession) -> None:
+    """Начинает загрузку материала, подставляя данные студента из регистрации."""
     await state.clear()
+    with suppress(Exception):
+        await message.delete()
+    logger.info(
+        "materials: upload_started user_id={}",
+        message.from_user.id if message.from_user else None,
+    )
+
+    user_data = await UserService.get_user_full_study_info(session, message.chat.id)
+    if user_data is None:
+        await message.answer("Пожалуйста, пройдите регистрацию\n/start")
+        return
+
+    faculty, course, group = user_data
     form = DEFAULT_DATA.copy()
+    form["faculty"] = faculty
+    form["course"] = str(course)
+    form["group"] = group.removeprefix(faculty)
+
     text, markup = build_card(form)
     sent = await message.answer(text, reply_markup=markup, parse_mode="HTML")
+    await state.set_state(UploadFileStates.card)
     await state.update_data(form=form, card_msg_id=sent.message_id)
-
 
 @router.callback_query(EditFieldCB.filter())
 async def on_edit_field(
@@ -185,10 +274,9 @@ async def on_edit_field(
             options = [(faculty, faculty) for faculty in FACULTIES]
             await _render_options(message, "faculty", options, "Выберите факультет:", (2,))
         case "group":
-            if not await _check_parents_set(callback, form):
-                return
-
-            groups = await FileService(session).get_groups(form["faculty"], int(form["course"]))
+            groups = await LoadFileService(session).get_groups(
+                form["faculty"], int(form["course"])
+            )
             if not groups:
                 await callback.answer(
                     "Для выбранного факультета и курса нет групп", show_alert=True
@@ -201,14 +289,12 @@ async def on_edit_field(
             ]
             await _render_options(message, "group", options, "Выберите группу:", (2,))
         case "subject":
-            if not await _check_parents_set(callback, form):
-                return
             if form["group"] == "Не указана":
                 await callback.answer("Сначала выберите группу", show_alert=True)
                 return
 
             try:
-                subjects = await FileService(session).get_subjects(
+                subjects = await LoadFileService(session).get_subjects(
                     form["faculty"], form["group"], int(form["course"])
                 )
             except GroupNotFoundError:
@@ -227,7 +313,7 @@ async def on_edit_field(
 
             options = [(str(index), _shorten(subject)) for index, subject in enumerate(subjects)]
             await _render_options(message, "subject", options, "Выберите предмет:", (2,))
-        case ("title" | "year" | "file_id") as field:
+        case ("description" | "year" | "file_id") as field:
             kb = InlineKeyboardBuilder()
             kb.button(text="❌ Отмена", callback_data="back_to_card")
             await message.edit_text(PROMPTS[field], reply_markup=kb.as_markup())
@@ -255,7 +341,7 @@ async def on_set_option(
 
     if callback_data.field == "subject":
         try:
-            subjects = await FileService(session).get_subjects(
+            subjects = await LoadFileService(session).get_subjects(
                 form["faculty"], form["group"], int(form["course"])
             )
             form["subject"] = subjects[int(callback_data.value)]
@@ -266,10 +352,7 @@ async def on_set_option(
             )
             return
     elif callback_data.field == "group":
-        if not await _check_parents_set(callback, form):
-            return
-
-        groups = await FileService(session).get_groups(form["faculty"], int(form["course"]))
+        groups = await LoadFileService(session).get_groups(form["faculty"], int(form["course"]))
         try:
             form["group"] = groups[int(callback_data.value)].removeprefix(form["faculty"])
         except (ValueError, IndexError):
@@ -308,72 +391,10 @@ async def on_back(callback: CallbackQuery, state: FSMContext) -> None:
         return
 
     message = cast(Message, callback.message)
-    await state.set_state(None)
+    await state.set_state(UploadFileStates.card)
     await _render_card(message, form)
     await callback.answer()
 
-
-@router.message(UploadFileStates.waiting_input)
-async def on_user_input(message: Message, state: FSMContext) -> None:
-    data = await state.get_data()
-    field = data.get("editing_field")
-    form = data.get("form")
-    card_msg_id = data.get("card_msg_id")
-
-    if message.bot is None:
-        return
-
-    # if field is None or form is None or card_msg_id is None:
-    if None in (field, form, card_msg_id):
-        await state.clear()
-        await message.answer("Форма устарела, начните заново: /upload")
-        return
-
-    match field:
-        case "file_id":
-            document = message.document
-            if document is None or not _is_allowed_document(document):
-                await message.reply(
-                    "Пожалуйста, отправьте файл PDF или Word (doc/docx).\n"
-                    f"Для конвертации изображений используйте наш бот {CONVERT_BOT_USERNAME}"
-                )
-                return
-            form["file_id"] = document.file_id  # type:ignore
-            form["file_unique_id"] = document.file_unique_id  # type:ignore
-        case "year":
-            value = (message.text or "").strip()
-            if not value.isdigit():
-                await message.reply("Введите год числом, например: 2026")
-                return
-            form["year"] = value  # type:ignore
-        case _:
-            value = (message.text or "").strip()
-            if not value:
-                await message.reply("Пожалуйста, отправьте текстовое сообщение.")
-                return
-            form[field] = value  # type:ignore
-
-    # Убираем сообщение пользователя, чтобы чат оставался чистым.
-    with suppress(Exception):
-        await message.delete()
-
-    await state.set_state(None)
-    await state.update_data(form=form)
-
-    text, markup = build_card(form)  # type:ignore
-
-    try:
-        await message.bot.edit_message_text(
-            chat_id=message.chat.id,
-            message_id=card_msg_id,
-            text=text,
-            reply_markup=markup,
-            parse_mode="HTML",
-        )
-    except TelegramBadRequest:
-        # Карточку удалили — присылаем новую и запоминаем её id.
-        sent = await message.answer(text, reply_markup=markup, parse_mode="HTML")
-        await state.update_data(card_msg_id=sent.message_id)
 
 
 @router.callback_query(F.data == "submit_form")
@@ -382,94 +403,78 @@ async def on_submit(callback: CallbackQuery, state: FSMContext, session: AsyncSe
     if form is None or callback.bot is None:
         return
 
-    message = cast(Message, callback.message)
+    # 1. Валидация обязательных полей (порядок сохраняем)
+    validations = [
+        (not form.get("file_id"), "Сначала загрузите файл!"),
+        (form.get("group") in (None, "Не указана"), "Сначала выберите группу"),
+        (form.get("subject") in (None, "Не выбран"), "Выберите предмет!"),
+    ]
+    for condition, alert_text in validations:
+        if condition:
+            await callback.answer(alert_text, show_alert=True)
+            return
 
-    if not form.get("file_id"):
-        await callback.answer("Сначала загрузите файл!", show_alert=True)
-        return
-
-    if form["faculty"] == "Не выбран":
-        await callback.answer("Сначала выберите факультет", show_alert=True)
-        return
-    if form["course"] == "Не выбран":
-        await callback.answer("Сначала выберите курс", show_alert=True)
-        return
-    if form["group"] == "Не указана":
-        await callback.answer("Сначала выберите группу", show_alert=True)
-        return
-
-    if form.get("subject", "Не выбран") == "Не выбран":
-        await callback.answer("Выберите предмет!", show_alert=True)
-        return
-
-    if None in (
-        callback.from_user.id,
-        form["faculty"],
-        form["group"],
-        int(form["course"]),
-        form["subject"],
-        form["title"],
-        form["doc_type"],
-        int(form["year"]),
-        form["file_id"],
-        form["file_unique_id"],
-    ):
-        return
-
+    # 2. Безопасное приведение типов и проверка целостности формы
     try:
-        await FileService(session).save_material(
+        data = {
+            "faculty": form["faculty"],
+            "group": form["group"],
+            "course": int(form["course"]),
+            "subject": form["subject"],
+            "description": form["description"],
+            "doc_type": form["doc_type"],
+            "year": int(form["year"]),
+            "file_id": form["file_id"],
+            "file_unique_id": form["file_unique_id"],
+        }
+        if any(v is None for v in data.values()):
+            raise ValueError("Не все поля заполнены")
+    except (KeyError, ValueError, TypeError) as e:
+        logger.warning("materials: некорректная форма — {}", e)
+        await callback.answer("Некорректная форма заполнения", show_alert=True)
+        return
+
+    # 3. Сохранение с компактным перехватом ошибок
+    admin_error_msg = None
+    try:
+        await LoadFileService(session).save_material(
             bot=callback.bot,
             user_id=callback.from_user.id,
-            faculty=form["faculty"],
-            group=form["group"],
-            course=int(form["course"]),
-            subject=form["subject"],
-            title=form["title"],
-            doc_type=form["doc_type"],
-            year=int(form["year"]),
-            file_id=form["file_id"],
-            file_unique_id=form["file_unique_id"],
+            **data,
         )
     except StorageNotConfigured:
-        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
-        await callback.bot.send_message(
-            chat_id=ADMIN_ID, text="Хранилище не настроено: задайте STORAGE_CHAT_ID"
-        )
-        return
+        admin_error_msg = "Хранилище не настроено: задайте STORAGE_CHAT_ID"
     except TelegramAPIError as e:
         detail = type(e).__name__ if isinstance(e, TelegramNetworkError) else str(e)
         logger.warning("materials: не удалось переслать файл в хранилище ({})", type(e).__name__)
-        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
-        await callback.bot.send_message(
-            chat_id=ADMIN_ID, text=f"Не удалось переслать файл в хранилище: {detail}"
-        )
-        return
+        admin_error_msg = f"Не удалось переслать файл в хранилище: {detail}"
     except FileHashError as e:
         logger.exception("materials: не удалось получить хэш файла")
-        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
-        await callback.bot.send_message(
-            chat_id=ADMIN_ID, text=f"Не удалось скачать файл для хэша: {e}"
-        )
-        return
-    except (KeyError, ValueError) as e:
-        logger.warning("materials: некорректная форма — {}", e)
-        await callback.answer("некорректная форма заполнения", show_alert=True)
-        return
-
+        admin_error_msg = f"Не удалось скачать файл для хэша: {e}"
     except GroupNotFoundError:
         logger.exception("Нарушение FK, нельзя добавить группу")
-        await callback.answer("Группа не найдена. проверьте данные", show_alert=True)
+        await callback.answer("Группа не найдена. Проверьте данные", show_alert=True)
         return
-
     except DuplicateMaterialError:
         await callback.answer("Такая работа уже загружена", show_alert=True)
         return
-
     except SubjectNotFoundError:
         logger.exception("materials: предмет не найден для группы")
         await callback.answer("Предмет не найден для выбранной группы", show_alert=True)
         return
+    except Exception:
+        logger.exception("materials: непредвиденная ошибка при сохранении")
+        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
+        return
 
+    # Обработка системных ошибок (пользователю — общее сообщение, админу — детали)
+    if admin_error_msg:
+        await callback.answer("Попробуйте позже, непредвиденная ошибка", show_alert=True)
+        await callback.bot.send_message(chat_id=ADMIN_ID, text=admin_error_msg)
+        return
+
+    # 4. Успешный сценарий
+    message = cast(Message, callback.message)
     await message.edit_text(
         "✅ Материал отправлен на модерацию",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -497,9 +502,15 @@ async def on_moderate(
             await callback.answer("Неизвестное действие", show_alert=True)
             return
 
-    if not await FileService(session).set_status(callback_data.material_id, status):
+    if not await LoadFileService(session).set_status(callback_data.material_id, status):
         await callback.answer("Материал уже обработан или не найден", show_alert=True)
         return
+
+    logger.info(
+        "materials: moderated material_id={} action={}",
+        callback_data.material_id,
+        callback_data.action,
+    )
 
     message = cast(Message, callback.message)
     caption = f"{message.caption or ''}\n\n{mark}".strip()[:1024]

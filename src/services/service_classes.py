@@ -64,6 +64,23 @@ class UserService:
 
         return result.scalar_one_or_none()
 
+    @staticmethod
+    async def get_user_full_study_info(
+        session: AsyncSession, user_id: int
+    ) -> tuple[str, int, str] | None:
+        """Возвращает (факультет, курс, название группы) или None для незарегистрированного."""
+        query = (
+            select(User.faculty, User.course, Group.group_name)
+            .join(Group, User.group_id == Group.group_id)
+            .where(User.user_id == user_id)
+        )
+        result = await session.execute(query)
+        row = result.one_or_none()
+        if row is None:
+            return None
+        faculty, course, group_name = row
+        return faculty, course, group_name
+
     async def get_all_users_in_group(self, group_id: int):
         query = select(User.user_id).where(User.group_id == group_id)
         result = await self.session.execute(query)

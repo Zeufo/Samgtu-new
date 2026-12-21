@@ -20,6 +20,23 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Старый FK (в т.ч. NOT VALID) мешает менять типы и удалять UNIQUE на group_id.
+    op.execute("""
+        DO $$
+        DECLARE r record;
+        BEGIN
+            FOR r IN
+                SELECT conname
+                FROM pg_constraint
+                WHERE conrelid = 'users'::regclass
+                  AND confrelid = 'all_groups'::regclass
+                  AND contype = 'f'
+            LOOP
+                EXECUTE format('ALTER TABLE users DROP CONSTRAINT %I', r.conname);
+            END LOOP;
+        END $$;
+    """)
+
     # 1. Чистим возможные дубли в schedule, пока ещё есть db_id
     op.execute("""
         DELETE FROM schedule a
