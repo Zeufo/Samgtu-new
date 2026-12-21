@@ -6,8 +6,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from database import Base, Group, Material, MaterialStatus, MaterialType, Subject
 from exceptions import DuplicateMaterialError
-from handlers.files import _is_allowed_document
-from services import FileService
+from handlers.load_file import _is_allowed_document
+from services import LoadFileService
 from utils import FileSizeMiddleware
 
 
@@ -57,7 +57,7 @@ async def test_set_status_only_for_pending() -> None:
         material = Material(
             group_id=1,
             subject="Математика",
-            title="t",
+            description="t",
             type=MaterialType.LAB,
             year=2026,
             status=MaterialStatus.PENDING,
@@ -71,7 +71,7 @@ async def test_set_status_only_for_pending() -> None:
         session.add(material)
         await session.commit()
 
-        service = FileService(session)
+        service = LoadFileService(session)
         assert await service.set_status(material.material_id, MaterialStatus.ACCEPTED) is True
         assert await service.set_status(material.material_id, MaterialStatus.DECLINED) is False
 
@@ -90,7 +90,7 @@ async def test_get_subjects_only_for_group() -> None:
         session.add(Subject(group_id=1, subject="Физика"))
         await session.commit()
 
-        subjects = await FileService(session).get_subjects("ИАИТ", "108", 1)
+        subjects = await LoadFileService(session).get_subjects("ИАИТ", "108", 1)
         assert subjects == ["Математика", "Физика"]
 
     await engine.dispose()
@@ -109,14 +109,14 @@ async def test_get_groups_by_faculty_and_course() -> None:
         session.add(Group(group_id=4, group_name="ВБШ104", faculty_id=2, course=1))
         await session.commit()
 
-        groups = await FileService(session).get_groups("ИАИТ", 1)
+        groups = await LoadFileService(session).get_groups("ИАИТ", 1)
         assert groups == ["ИАИТ108", "ИАИТ109"]
 
     await engine.dispose()
 
 
 async def test_duplicate_material_by_hash(monkeypatch) -> None:
-    import services.file_service as file_service_module
+    import services.load_file_service as file_service_module
 
     monkeypatch.setattr(file_service_module, "STORAGE_CHAT_ID", -100123)
 
@@ -134,7 +134,7 @@ async def test_duplicate_material_by_hash(monkeypatch) -> None:
         async def fake_hash(bot, file_id):
             return "a" * 64
 
-        monkeypatch.setattr(FileService, "file_hash", staticmethod(fake_hash))
+        monkeypatch.setattr(LoadFileService, "file_hash", staticmethod(fake_hash))
         bot = SimpleNamespace(
             send_document=AsyncMock(return_value=SimpleNamespace(message_id=10))
         )
@@ -145,13 +145,13 @@ async def test_duplicate_material_by_hash(monkeypatch) -> None:
             group="ИАИТ108",
             course=1,
             subject="Математика",
-            title="Лаба",
+            description="Лаба",
             doc_type="Лаба",
             year=2026,
             file_id="f",
             file_unique_id="u",
         )
-        service = FileService(session)
+        service = LoadFileService(session)
         await service.save_material(**kwargs)
         with pytest.raises(DuplicateMaterialError):
             await service.save_material(**{**kwargs, "group": "ИАИТ109"})

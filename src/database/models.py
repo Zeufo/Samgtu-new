@@ -1,10 +1,11 @@
 import typing
-from datetime import datetime
+from datetime import date, datetime
 from enum import IntEnum, StrEnum
 
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -104,7 +105,7 @@ class Material(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     subject: Mapped[str] = mapped_column(nullable=False)
-    title: Mapped[str] = mapped_column()
+    description: Mapped[str] = mapped_column()
     type: Mapped[MaterialType] = mapped_column(
         SmallInteger, nullable=False
     )  # need ENUM  0 - lab, 1 - lecture
@@ -142,3 +143,10 @@ class Subject(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class UserActivity(Base):
+    __tablename__ = "user_activity"
+
+    activity_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

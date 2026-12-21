@@ -9,9 +9,10 @@ from database import close_db
 router = Router(name=__name__)
 
 
-async def get_current_week_int(session: aiohttp.ClientSession) -> None:
+async def get_current_week_int(session: aiohttp.ClientSession, timeout_time: int = 20) -> None:
     try:
-        async with session.get(SITE_LINK) as response:
+        timeout = aiohttp.ClientTimeout(total=timeout_time)
+        async with session.get(SITE_LINK, timeout=timeout) as response:
             data = await response.text()
             soup = bs4.BeautifulSoup(data, "html.parser")
             obj = soup.find("select", id="schedule_weektype_select")

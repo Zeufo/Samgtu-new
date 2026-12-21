@@ -10,6 +10,7 @@ from .models import (
     Schedule,
     Subject,
     User,
+    UserActivity,
     close_db,
     engine,
 )

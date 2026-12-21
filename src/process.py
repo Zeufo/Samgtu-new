@@ -15,7 +15,7 @@ from database import (
 )
 from handlers import get_main_router
 from parse import HTTPFacultyParser, HTTPGroupParser
-from utils import AlchemyMiddleware, AntiSpamMiddleware, ChangesProcess
+from utils import ActivityMiddleware, AlchemyMiddleware, AntiSpamMiddleware, ChangesProcess
 
 
 async def is_groups_table_empty(session: AsyncSession) -> bool:
@@ -58,6 +58,7 @@ class ProgrammProcess:
 
         dp.include_router(get_main_router())
         dp.update.middleware(AlchemyMiddleware(session_factory=AsyncSessionLocal))
+        dp.update.middleware(ActivityMiddleware(session_factory=AsyncSessionLocal))
         dp.update.outer_middleware(AntiSpamMiddleware(0.3))
 
         logger.info("Starting bot...")
@@ -69,13 +70,13 @@ class ProgrammProcess:
                 httpsession,
                 AsyncSessionLocal,
                 bot,
-                notifications_enabled=False,
+                notifications_enabled=True,
             )
 
             try:
                 task1 = asyncio.create_task(dp.start_polling(bot))
-                # task2 = asyncio.create_task(changes_process.start_checking())
-                await asyncio.gather(task1)  # , task2)
+                task2 = asyncio.create_task(changes_process.start_checking())
+                await asyncio.gather(task1, task2)
 
             except asyncio.CancelledError:
                 logger.info("Stop signal recived")
@@ -83,7 +84,7 @@ class ProgrammProcess:
 
             finally:
                 task1.cancel()  # type:ignore
-                # task2.cancel()  # type:ignore
+                task2.cancel()  # type:ignore
 
                 await asyncio.gather(task1, return_exceptions=True)  # type:ignore ADD TASK TWO HERE
                 logger.info("Tasks are closed")

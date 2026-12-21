@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import typing
+from contextlib import suppress
 
 import aiohttp
 from aiogram import Bot
@@ -23,6 +25,20 @@ from exceptions import (
 
 from .service_classes import GroupService
 
+_FILE_HASH_SEMAPHORE = asyncio.Semaphore(3)
+
+
+class _HashSink:
+    def __init__(self) -> None:
+        self.hasher = hashlib.sha256()
+
+    def write(self, chunk: bytes) -> int:
+        self.hasher.update(chunk)
+        return len(chunk)
+
+    def flush(self) -> None:
+        pass
+
 
 class ModerationCB(CallbackData, prefix="mod"):
     material_id: int
@@ -30,7 +46,7 @@ class ModerationCB(CallbackData, prefix="mod"):
 
 
 @typing.final
-class FileService:
+class LoadFileService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.groups = GroupService(session)
@@ -52,16 +68,20 @@ class FileService:
         if file.file_path is None:
             raise FileHashError("Telegram не отдаёт файл для скачивания")
 
+        sink = _HashSink()
         try:
-            buffer = await bot.download_file(file.file_path, timeout=60)
+            async with _FILE_HASH_SEMAPHORE:
+                await bot.download_file(
+                    file.file_path,
+                    destination=typing.cast(typing.BinaryIO, sink),
+                    timeout=60,
+                    seek=False,
+                )
         except (TelegramAPIError, aiohttp.ClientError, OSError) as e:
             logger.warning("file_hash: download failed ({})", type(e).__name__)
             raise FileHashError("Не удалось скачать файл") from None
 
-        if buffer is None:
-            raise FileHashError("Не удалось скачать файл")
-
-        return hashlib.sha256(buffer.read()).hexdigest()
+        return sink.hasher.hexdigest()
 
     async def get_groups(self, faculty: str, course: int) -> list[str]:
         return await self.groups.get_names(faculty, course)
@@ -86,7 +106,7 @@ class FileService:
         group: str,
         course: int,
         subject: str,
-        title: str,
+        description: str,
         doc_type: str,
         year: int,
         file_id: str,
@@ -109,12 +129,13 @@ class FileService:
             .limit(1)
         )
         if duplicate is not None:
+            logger.info("materials: duplicate file_hash={}", file_hash)
             raise DuplicateMaterialError
 
         material = Material(
             group_id=group_id,
             subject=subject,
-            title=title,
+            description=description,
             type=MATERIAL_TYPE_BY_LABEL.get(doc_type, MaterialType.LAB),
             year=year,
             status=MaterialStatus.PENDING,
@@ -144,18 +165,32 @@ class FileService:
         )
         kb.adjust(2)
 
-        sent = await bot.send_document(
-            chat_id=STORAGE_CHAT_ID,
-            document=file_id,
-            caption=(
-                f"#{material.material_id} | {faculty} {group} | {title[:300]} | "
-                f"{doc_type}, {year}\nloaded_by={user_id}"
-            ),
-            reply_markup=kb.as_markup(),
+        sent = None
+        try:
+            sent = await bot.send_document(
+                chat_id=STORAGE_CHAT_ID,
+                document=file_id,
+                caption=(
+                    f"#{material.material_id} | {faculty} {group} | {description[:300]} | "
+                    f"{doc_type}, {year}\nloaded_by={user_id}"
+                ),
+                reply_markup=kb.as_markup(),
+            )
+            material.channel_id = STORAGE_CHAT_ID
+            material.channel_message_id = sent.message_id
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            if sent is not None:
+                with suppress(Exception):
+                    await bot.delete_message(STORAGE_CHAT_ID, sent.message_id)
+            raise
+
+        logger.info(
+            "materials: submitted material_id={} user_id={}",
+            material.material_id,
+            user_id,
         )
-        material.channel_id = STORAGE_CHAT_ID
-        material.channel_message_id = sent.message_id
-        await self.session.commit()
         return material
 
     async def set_status(self, material_id: int, status: MaterialStatus) -> bool:
