@@ -147,10 +147,16 @@ _LESSON_TYPE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SUBJECT_JUNK_RE = re.compile(
+    r"moodle|личный\s+кабинет(?:\s+обучающегося)?",
+    re.IGNORECASE,
+)
+
 
 def subject_from_lesson(para: str) -> str:
     subject = para.split("ауд.")[0]
     subject = _LESSON_TYPE_RE.sub(" ", subject)
+    subject = _SUBJECT_JUNK_RE.sub(" ", subject)
     return " ".join(subject.split())
 
 

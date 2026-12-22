@@ -92,7 +92,7 @@ try:
     HOST = os.getenv("DB_HOST")
     PORT = os.getenv("DB_PORT", "5432")
 
-    BOT_TOKEN = os.environ["TEST_BOT_TOKEN"]
+    BOT_TOKEN = os.environ["BOT_TOKEN"]
     PROXY_LINK = os.environ["PROXY_LINK"]
 
     ALL_GROUPS_LINK = "https://samgtu.ru/students/getgrouplist?Course={course}&Faculty={faculty}"
