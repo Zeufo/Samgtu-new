@@ -4,7 +4,7 @@ from database import Base, Schedule
 from database.database import PostgreFillTablesCreation
 
 
-async def test_subject_query_skips_empty_latest_schedule() -> None:
+async def test_subject_query_collects_all_weeks() -> None:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -19,7 +19,7 @@ async def test_subject_query_skips_empty_latest_schedule() -> None:
                     schedule_json=[
                         {
                             "day_name": "Понедельник",
-                            "lessons": {"1": {"пара": "Математика (лекция) ауд. 101"}},
+                            "lessons": {"1": {"пара": "Физика (лекция) ауд. 101"}},
                         }
                     ],
                     hash="h1",
@@ -29,16 +29,29 @@ async def test_subject_query_skips_empty_latest_schedule() -> None:
                 Schedule(
                     group_id=1,
                     week_num=2,
-                    schedule_json=[],
+                    schedule_json=[
+                        {
+                            "day_name": "Вторник",
+                            "lessons": {"1": {"пара": "Математика (лекция) ауд. 101"}},
+                        }
+                    ],
                     hash="h2",
                     last_updated=2,
                     last_updated_formated="2",
+                ),
+                Schedule(
+                    group_id=1,
+                    week_num=3,
+                    schedule_json=[],
+                    hash="h3",
+                    last_updated=3,
+                    last_updated_formated="3",
                 ),
             ]
         )
         await session.commit()
 
         subjects = await PostgreFillTablesCreation.get_schedules_for_subject_query(session)
-        assert subjects == [(1, "Математика")]
+        assert subjects == [(1, "Математика"), (1, "Физика")]
 
     await engine.dispose()
