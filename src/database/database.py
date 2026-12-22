@@ -116,18 +116,24 @@ class PostgreFillTablesCreation(DBFillTable):
 
     @staticmethod
     async def get_schedules_for_subject_query(session: AsyncSession) -> list[tuple[int, str]]:
-        """Последнее расписание каждой группы, из которого достанем предметы."""
-        query = (
-            select(Schedule.group_id, Schedule.schedule_json)
-            .distinct(Schedule.group_id)
-            .order_by(Schedule.group_id, desc(Schedule.week_num))
+        """Берёт последнее непустое расписание каждой группы для списка предметов."""
+        query = select(Schedule.group_id, Schedule.schedule_json).order_by(
+            Schedule.group_id, desc(Schedule.week_num)
         )
 
         result = await session.execute(query)
         formatted_data: list[tuple[int, str]] = []
+        seen_groups: set[int] = set()
 
         for group_id, raw_schedule in result.all():
-            await pick_subjects_from_schedules(group_id, raw_schedule, formatted_data)
+            if group_id in seen_groups or not isinstance(raw_schedule, list):
+                continue
+
+            group_subjects: list[tuple[int, str]] = []
+            await pick_subjects_from_schedules(group_id, raw_schedule, group_subjects)
+            if group_subjects:
+                formatted_data.extend(group_subjects)
+                seen_groups.add(group_id)
 
         return formatted_data
 

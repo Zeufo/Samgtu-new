@@ -1,7 +1,8 @@
 import asyncio
 import time
 from typing import Any, Callable, Dict
-
+import os
+from dotenv import load_dotenv
 from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.types import Message, TelegramObject
 
@@ -46,6 +47,8 @@ async def tech_works_handler(message: Message):
 
 
 async def main():
+    load_dotenv()
+    BOT_TOKEN = os.getenv("BOT_TOKEN")
     bot = Bot(token=BOT_TOKEN)
 
     # Подключаем антиспам (срабатывает не чаще раза в 3 секунды от одного пользователя)
