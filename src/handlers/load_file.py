@@ -308,7 +308,11 @@ async def on_edit_field(
                 return
 
             if not subjects:
-                await callback.answer("Для этой группы нет предметов", show_alert=True)
+                await callback.answer(
+                    "Для этой группы нет предметов.\n"
+                    "Уверены, что они есть? Напишите администратору через /feedback",
+                    show_alert=True,
+                )
                 return
 
             options = [(str(index), _shorten(subject)) for index, subject in enumerate(subjects)]
